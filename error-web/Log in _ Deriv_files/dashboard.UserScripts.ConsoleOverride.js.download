@@ -1,0 +1,21 @@
+﻿const hostname = window.location.hostname;
+const isProductionHub = ["home.deriv.com", "home.deriv.me", "home.deriv.be"].includes(hostname);
+
+let disableConsoleLogs = false;
+
+if (isProductionHub) {
+  try {
+    const getFlag = window._getFeatureFlagValueByName;
+    disableConsoleLogs = typeof getFlag === "function"
+      ? !getFlag("ENABLE_CONSOLE_LOGS")
+      : true;
+  } catch {
+    disableConsoleLogs = true; // safest default in prod
+  }
+}
+
+if (disableConsoleLogs) {
+  if (window.console?.log) window.console.log = () => {};
+  if (window.TrackJS?.console?.log) window.TrackJS.console.log = () => {};
+}
+

@@ -1,0 +1,26 @@
+﻿/**
+ * Adds a <link> element to the document's <head>.
+ */
+function addLinkElement(rel, href, crossorigin = null) {
+    const link = document.createElement('link');
+    link.rel = rel;
+    link.href = href;
+    if (crossorigin) link.crossOrigin = crossorigin;
+    document.head.appendChild(link);
+}
+
+/**
+ * Dynamically adds the Turnstile script to the document.
+ */
+function loadTurnstileScript() {
+    const script = document.createElement('script');
+    script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+    script.defer = true;
+    document.head.appendChild(script);
+}
+
+// 1. Preconnect to the Cloudflare domain for improved performance.
+addLinkElement('preconnect', 'https://challenges.cloudflare.com');
+
+// 2. Load the Turnstile JS API via <script> (must use the official CDN URL!)
+loadTurnstileScript();

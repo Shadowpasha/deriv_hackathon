@@ -1,0 +1,40 @@
+﻿function loadScript(url, callback) {
+    var script = document.createElement('script')
+    script.onload = function () {
+        if (callback) callback()
+    }
+    script.src = url
+    script.async = true
+    document.head.appendChild(script)
+}
+const currentHost = window.location.hostname;
+const isProduction = ["home.deriv.com", "home.deriv.me", "home.deriv.be"].includes(currentHost);
+var environment_dd = isProduction ? 'production' : 'staging'
+// Usage to load the data-dog script
+loadScript("https://www.datadoghq-browser-agent.com/us1/v5/datadog-rum.js", function () {
+    window.DD_RUM && window.DD_RUM.init({
+        clientToken: 'pub079813e3b7f199dd939632f94104ad97',
+        applicationId: '0877eb77-e4be-4ae0-887f-bb28cd681b58',
+        site: 'datadoghq.com',
+        service: 'dashboard-os',
+        env: environment_dd,
+        version: '1.0.0', 
+        sessionSampleRate: 10,
+        trackUserInteractions: true,
+        trackResources: true,
+        trackLongTasks: true,
+        defaultPrivacyLevel: 'mask-user-input',
+        beforeSend: event => {
+            if (event.type === 'resource') {
+                // Mask Telegram token
+                event.resource.url = event.resource.url.replace(
+                    /^(https:\/\/api\.telegram\.org\/)[a-zA-Z0-9]+(\?[a-zA-Z0-9_=&]+)?$/,
+                    '$1REDACTED$2'
+                );
+                // Mask acct{number}=, token{number}=, and token= values from any URL
+                event.resource.url = event.resource.url.replace(/(acct\d+=|token\d+=|token=)[^&]+/g, '$1REDACTED');
+            }
+            return true;
+        },
+    });
+})
