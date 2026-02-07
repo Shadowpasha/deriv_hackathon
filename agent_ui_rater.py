@@ -17,9 +17,9 @@ from smolagents.models import ChatMessage, MessageRole
 import requests
 
 # --- Configuration ---
-MODEL_ID = "Qwen/Qwen2-VL-2B-Instruct"  # For UI-TARS perception only
+MODEL_ID = "ByteDance-Seed/UI-TARS-2B-SFT"  
 OPENROUTER_API_KEY = "YOUR_OPENROUTER_API_KEY"
-OPENROUTER_MODEL = "stepfun/step-3.5-flash:free"  # You can change this to any OpenRouter model
+OPENROUTER_MODEL = "stepfun/step-3.5-flash:free" 
 
 # --- Threading Lock for Screenshot Safety ---
 screen_lock = threading.Lock()
@@ -146,11 +146,11 @@ brain_model = OpenRouterModel(
 # --- Perception Tool ---
 class ScreenPerceptionTool(Tool):
     name = "perceive_screen"
-    description = "Uses local UI-TARS to analyze the current screen. Returns a description of UI quality, layout, and visible elements."
+    description = "Uses local UI-TARS to analyze the current screen. Focus on sign-up forms, buttons, input fields, error messages, and potential usability issues or bugs."
     inputs = {
         "focus_area": {
             "type": "string", 
-            "description": "Optional: What specific part of the UI to look at (e.g. 'navigation bar', 'footer').",
+            "description": "Optional: What specific part to analyze (e.g. 'sign-up form', 'error messages', 'submit button').",
             "nullable": True
         }
     }
@@ -161,9 +161,11 @@ class ScreenPerceptionTool(Tool):
             image = pyautogui.screenshot()
         
         prompt = (
-            f"Describe the UI of the {focus_area} in this screenshot. "
-            "Rate it based on: 1. Visual Appeal, 2. Layout Clarity, 3. Accessibility (text contrast, button size). "
-            "Note any specific interactive elements you see."
+            f"Analyze the {focus_area} in this screenshot with focus on sign-up process. "
+            "Look for: 1. Form fields and their labels, 2. Buttons and their visibility, "
+            "3. Error messages or validation feedback, 4. Accessibility issues (contrast, size), "
+            "5. Any UI bugs or inconsistencies, 6. Ease of use for new users. "
+            "Describe what you see and note any potential problems."
         )
         
         messages = [
@@ -205,6 +207,33 @@ class NavigateTool(Tool):
         webbrowser.open(url)
         time.sleep(5) # Give it time to load
         return f"Successfully opened {url} in browser."
+
+class ClickTool(Tool):
+    name = "click_at_position"
+    description = "Clicks at a specific screen position. Use after perceiving the screen to identify where to click."
+    inputs = {
+        "x": {"type": "integer", "description": "X coordinate to click"},
+        "y": {"type": "integer", "description": "Y coordinate to click"}
+    }
+    output_type = "string"
+
+    def forward(self, x: int, y: int):
+        pyautogui.click(x, y)
+        time.sleep(1)
+        return f"Clicked at position ({x}, {y})"
+
+class TypeTool(Tool):
+    name = "type_text"
+    description = "Types text into the currently focused input field. Click on an input field first before using this."
+    inputs = {
+        "text": {"type": "string", "description": "The text to type"}
+    }
+    output_type = "string"
+
+    def forward(self, text: str):
+        pyautogui.typewrite(text, interval=0.1)
+        time.sleep(0.5)
+        return f"Typed: {text}"
 
 class ScrollTool(Tool):
     name = "scroll"
@@ -271,30 +300,48 @@ class ScreenRecorderTool(Tool):
             return "Invalid action. Use 'start' or 'stop'."
 
 # --- Initialize Hybrid Agent ---
-tools = [ScreenPerceptionTool(), NavigateTool(), ScrollTool(), ReportTool(), ScreenRecorderTool()]
+tools = [ScreenPerceptionTool(), NavigateTool(), ClickTool(), TypeTool(), ScrollTool(), ReportTool(), ScreenRecorderTool()]
 agent = CodeAgent(tools=tools, model=brain_model)
 
 if __name__ == "__main__":
-    target_url = "https://www.facebook.com/reg/" # Example
+    target_url = "https://www.facebook.com/r.php?entry_point=login"  # Change this to the sign-up page you want to test
     user_request = (
-        "You are a UI analysis agent with the following tools at your disposal:\n"
+        "You are a SIGN-UP PROCESS TESTING AGENT. Your mission is to find bugs and rate the ease of signing up.\n"
         "\n"
         "AVAILABLE TOOLS:\n"
-        "1. perceive_screen(focus_area) - Uses local UI-TARS vision model to analyze the current screen and describe UI quality, layout, and elements\n"
-        "2. navigate_to_url(url) - Opens a URL in the default web browser\n"
-        "3. scroll(direction) - Scrolls the current window up or down by one page (direction: 'up' or 'down')\n"
-        "4. generate_report(report_content, filename) - Saves a markdown report to a file\n"
-        "5. screen_recorder(action) - Starts or stops screen recording (action: 'start' or 'stop')\n"
+        "1. perceive_screen(focus_area) - Analyzes the screen for sign-up forms, buttons, errors, and usability issues\n"
+        "2. navigate_to_url(url) - Opens a URL in the browser\n"
+        "3. click_at_position(x, y) - Clicks at specific coordinates (use after perceiving to find clickable elements)\n"
+        "4. type_text(text) - Types text into focused input fields\n"
+        "5. scroll(direction) - Scrolls up or down\n"
+        "6. generate_report(report_content, filename) - Saves your findings to a markdown report\n"
+        "7. screen_recorder(action) - Records the testing session\n"
         "\n"
-        "YOUR TASK:\n"
-        f"1. Start the screen recorder.\n"
-        f"2. Go to {target_url}.\n"
-        f"3. Explore the landing page by scrolling.\n"
-        f"4. Analyze the UI quality using your perception tool (this will take screenshots).\n"
-        f"5. Write a comprehensive markdown report. In your report, mention the saved screenshots and include them as image links if you remember their names.\n"
-        f"6. Stop the screen recorder.\n"
+        "YOUR MISSION - SIGN-UP PROCESS TESTING:\n"
+        f"1. Start screen recording\n"
+        f"2. Navigate to {target_url}\n"
+        f"3. Find and analyze the sign-up button/link using perceive_screen\n"
+        f"4. Look for the following BUGS and ISSUES:\n"
+        f"   - Missing or unclear labels on form fields\n"
+        f"   - Poor error messages or validation feedback\n"
+        f"   - Buttons that are hard to see or click\n"
+        f"   - Confusing layout or flow\n"
+        f"   - Accessibility problems (low contrast, small text)\n"
+        f"   - Any broken UI elements\n"
+        f"5. Rate the EASE OF SIGN-UP on these criteria:\n"
+        f"   - Clarity: Are instructions clear?\n"
+        f"   - Simplicity: How many steps? Is it overwhelming?\n"
+        f"   - Visual Design: Is it inviting and professional?\n"
+        f"   - Error Handling: Are errors helpful?\n"
+        f"   - Accessibility: Can everyone use it easily?\n"
+        f"6. Create a comprehensive BUG REPORT with:\n"
+        f"   - List of bugs found (with screenshot references)\n"
+        f"   - Usability score (1-10) for each criterion\n"
+        f"   - Overall ease-of-sign-up rating (1-10)\n"
+        f"   - Recommendations for improvement\n"
+        f"7. Stop screen recording\n"
         "\n"
-        "Act as if you are an old person with very few interactions with technology."
+        "IMPORTANT: Take multiple screenshots at different stages. Be thorough in finding issues!"
     )
     print(f"Agent starting task: {user_request}")
     agent.run(user_request)
