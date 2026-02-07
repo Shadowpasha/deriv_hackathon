@@ -8,6 +8,7 @@ from io import BytesIO
 from PIL import Image
 import threading
 import random
+import string
 import signal
 import sys
 from datetime import datetime
@@ -24,9 +25,9 @@ ImageFile.LOAD_TRUNCATED_IMAGES = True
 
 # --- Configuration ---
 MODEL_ID = "ByteDance-Seed/UI-TARS-2B-SFT"  
-OPENROUTER_API_KEY = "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"
+OPENROUTER_API_KEY = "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"
 REASONER_MODEL_ID = "openrouter/pony-alpha"
-DEFAULT_TARGET_URL = "https://www.facebook.com/r.php?entry_point=login"
+DEFAULT_TARGET_URL = "https://home.deriv.com/dashboard/signup?lang=en"
 
 # --- Playwright Bridge for Multi-threading Support ---
 class PlaywrightBridge:
@@ -311,29 +312,6 @@ class ClickTool(Tool):
         time.sleep(1)
         return f"Clicked at pixel position ({x}, {y}) via Playwright."
 
-class NativeFillTool(Tool):
-    name = "native_fill"
-    description = "Fills a field using native Playwright commands (very accurate). Use name or id."
-    inputs = {
-        "selector": {"type": "string", "description": "Name, ID, or CSS selector of the field."},
-        "value": {"type": "string", "description": "Text to enter."}
-    }
-    output_type = "string"
-
-    def forward(self, selector: str, value: str):
-        def fill(page, s, v):
-            # Try by name first, then id, then general selector
-            targets = [f'[name="{s}"]', f'#{s}', s]
-            last_err = ""
-            for t in targets:
-                try:
-                    page.fill(t, v)
-                    return f"Successfully filled {t} with '{v}'"
-                except Exception as e:
-                    last_err = str(e)
-            raise Exception(f"Failed to fill field '{s}': {last_err}")
-
-        return BRIDGE.run_command(fill, selector, value)
 
 class TypeTool(Tool):
     name = "type_text"
@@ -376,14 +354,35 @@ class IdentifyWebsiteTool(Tool):
 
     def forward(self):
         def extract_info(page):
-            # Extract inputs
-            inputs_el = page.query_selector_all('input, select, textarea, [role="textbox"]')
+            # Extract inputs (text, email, password, etc)
+            inputs_el = page.query_selector_all('input:not([type="radio"]):not([type="checkbox"]), textarea, [role="textbox"]')
             fields = []
             for i in inputs_el[:15]:
                 name = i.get_attribute('name') or i.get_attribute('id') or 'unnamed'
                 box = i.bounding_box()
                 coord = f"({int(box['x'] + box['width']/2)}, {int(box['y'] + box['height']/2)})" if box else "Unknown"
                 fields.append(f"- [Field] Name: {name}, Pixel-Center: {coord}")
+
+            # Extract Radio Buttons and Checkboxes
+            choices_el = page.query_selector_all('input[type="radio"], input[type="checkbox"]')
+            choices = []
+            for c in choices_el[:15]:
+                type_name = c.get_attribute('type')
+                name = c.get_attribute('name') or c.get_attribute('id') or 'unnamed'
+                is_checked = c.is_checked()
+                box = c.bounding_box()
+                coord = f"({int(box['x'] + box['width']/2)}, {int(box['y'] + box['height']/2)})" if box else "Unknown"
+                choices.append(f"- [{type_name.capitalize()}] Name: {name}, Checked: {is_checked}, Pixel-Center: {coord}")
+
+            # Extract Select Dropdowns
+            selects_el = page.query_selector_all('select')
+            selects = []
+            for s in selects_el[:10]:
+                name = s.get_attribute('name') or s.get_attribute('id') or 'unnamed'
+                val = s.evaluate("node => node.value")
+                box = s.bounding_box()
+                coord = f"({int(box['x'] + box['width']/2)}, {int(box['y'] + box['height']/2)})" if box else "Unknown"
+                selects.append(f"- [Select] Name: {name}, Current Value: {val}, Pixel-Center: {coord}")
 
             # Extract buttons
             buttons_el = page.query_selector_all('button, [role="button"]')
@@ -394,63 +393,144 @@ class IdentifyWebsiteTool(Tool):
                 coord = f"({int(box['x'] + box['width']/2)}, {int(box['y'] + box['height']/2)})" if box else "Unknown"
                 btns.append(f"- [Button] Text: {text}, Pixel-Center: {coord}")
 
-            return "Playwright Live DOM Analysis:\nFields:\n" + "\n".join(fields) + "\nButtons:\n" + "\n".join(btns)
+            # Extract visible text (headings, paragraphs, labels)
+            text_el = page.query_selector_all('h1, h2, h3, p, label')
+            visible_text = []
+            for t in text_el:
+                content = t.inner_text().strip()
+                if content and len(content) > 1:
+                    visible_text.append(f"- {content}")
+
+            output = "Playwright Live DOM Analysis:\n"
+            if fields: output += "Text Fields:\n" + "\n".join(fields) + "\n"
+            if choices: output += "Radios/Checkboxes:\n" + "\n".join(choices) + "\n"
+            if selects: output += "Dropdowns:\n" + "\n".join(selects) + "\n"
+            if btns: output += "Buttons:\n" + "\n".join(btns) + "\n"
+            output += "\nVisible Page Text:\n" + "\n".join(visible_text[:20])
+            return output
 
         return BRIDGE.run_command(extract_info)
 
-class NativeClickTool(Tool):
-    name = "native_click"
-    description = "Clicks an element using its text or a CSS selector natively (handles scrolling)."
+
+# --- Global Session State for Temp Mail (Mail.tm) ---
+TEMP_MAIL_SESSION = {
+    "email": None,
+    "password": None,
+    "token": None
+}
+
+REPORT_BUFFER = []
+
+class TempMailTool(Tool):
+    name = "temp_mail"
+    description = "Handles temporary email generation and inbox checking for verification codes."
     inputs = {
-        "selector": {"type": "string", "description": "Text or CSS selector of the button."}
+        "action": {"type": "string", "description": "'generate' to get a new email, or 'check' to read messages."},
+        "email": {"type": "string", "description": "The email address to check (required for 'check' action).", "nullable": True}
     }
     output_type = "string"
 
-    def forward(self, selector: str):
-        def n_click(page, s):
-            # Try by text first, then as selector
-            try:
-                page.get_by_text(s, exact=False).first.click()
-                return f"Natively clicked element with text '{s}'"
-            except:
-                try:
-                    page.click(s)
-                    return f"Natively clicked selector '{s}'"
-                except Exception as e:
-                    raise Exception(f"Failed to native click '{s}': {e}")
-        return BRIDGE.run_command(n_click, selector)
+    def forward(self, action: str, email: str = None):
+        global TEMP_MAIL_SESSION
+        try:
+            if action == "generate":
+                # 1. Get Domain
+                domains_resp = requests.get("https://api.mail.tm/domains", timeout=10)
+                domains_resp.raise_for_status()
+                domain = domains_resp.json()['hydra:member'][0]['domain']
+                
+                # 2. Create Account
+                username = "".join(random.choices(string.ascii_lowercase + string.digits, k=10))
+                password = "".join(random.choices(string.ascii_letters + string.digits, k=12))
+                address = f"{username}@{domain}"
+                
+                create_resp = requests.post("https://api.mail.tm/accounts", json={
+                    "address": address,
+                    "password": password
+                }, timeout=10)
+                create_resp.raise_for_status()
+                
+                # 3. Get Token
+                token_resp = requests.post("https://api.mail.tm/token", json={
+                    "address": address,
+                    "password": password
+                }, timeout=10)
+                token_resp.raise_for_status()
+                token = token_resp.json()['token']
+                
+                TEMP_MAIL_SESSION["email"] = address
+                TEMP_MAIL_SESSION["password"] = password
+                TEMP_MAIL_SESSION["token"] = token
+                
+                return f"Generated email: {address} (Session active)"
 
-class ReportTool(Tool):
-    name = "generate_report"
-    description = "Generates the final 12-section assessment report based on findings."
+            elif action == "check":
+                if not TEMP_MAIL_SESSION["token"]:
+                    return "Error: No active email session. Generate an email first."
+                
+                headers = {"Authorization": f"Bearer {TEMP_MAIL_SESSION['token']}"}
+                
+                # 4. List Messages
+                msg_list_resp = requests.get("https://api.mail.tm/messages", headers=headers, timeout=10)
+                msg_list_resp.raise_for_status()
+                messages = msg_list_resp.json()['hydra:member']
+                
+                if not messages:
+                    return "Inbox is empty."
+                
+                # 5. Read Latest Message
+                msg_id = messages[0]['id']
+                msg_detail_resp = requests.get(f"https://api.mail.tm/messages/{msg_id}", headers=headers, timeout=10)
+                msg_detail_resp.raise_for_status()
+                msg_data = msg_detail_resp.json()
+                
+                return f"From: {msg_data['from']['address']}\nSubject: {msg_data['subject']}\nContent: {msg_data['text']}"
+            
+            return "Invalid action. Use 'generate' or 'check'."
+        except Exception as e:
+            return f"Mail.tm Error: {str(e)}. Please try again."
+
+class AddToReportTool(Tool):
+    name = "add_to_report"
+    description = "Appends a section to the assessment report buffer. Use this to build the report INCREMENTALLY."
     inputs = {
-        "findings_summary": {"type": "string", "description": "A detailed summary of your findings to populate the template."}
+        "content": {"type": "string", "description": "Markdown content for a specific section."}
     }
     output_type = "string"
 
-    def forward(self, findings_summary: str):
-        # We use the reasoning model's findings to populate the complex template internally
-        # which avoids reasoner-side string/parsing errors.
-        report_content = REPORT_TEMPLATE_MD.format(
-            url=DEFAULT_TARGET_URL,
-            date=datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        )
-        report_content += f"\n\n## AGENT FINDINGS & DETAILED LOGS\n{findings_summary}"
+    def forward(self, content: str):
+        global REPORT_BUFFER
+        REPORT_BUFFER.append(content)
+        return f"Section added. Buffer now has {len(REPORT_BUFFER)} sections."
+
+class FinalizeReportTool(Tool):
+    name = "finalize_report"
+    description = "Compiles all buffered sections and saves the final assessment report as a .txt file."
+    inputs = {}
+    output_type = "string"
+
+    def forward(self):
+        global REPORT_BUFFER
+        if not REPORT_BUFFER:
+            return "Error: Report buffer is empty. Add sections first."
         
-        with open("mobile_signup_report.md", "w") as f:
-            f.write(report_content)
-        return "Report generated successfully as mobile_signup_report.md."
+        final_content = "\n\n".join(REPORT_BUFFER)
+        with open("mobile_signup_report.txt", "w") as f:
+            f.write(final_content)
+        
+        REPORT_BUFFER = [] # Clear for next run
+        return "Report finalized and saved successfully as mobile_signup_report.txt."
 
 tools = [
     ScreenPerceptionTool(), 
     ClickTool(), 
-    NativeClickTool(),
-    NativeFillTool(),
     TypeTool(), 
     PressKeyTool(), 
     ScrollTool(), 
     IdentifyWebsiteTool(), 
-    ReportTool()
+    TempMailTool(),
+    AddToReportTool(),
+    FinalizeReportTool()
 ]
 agent = CodeAgent(tools=tools, model=brain_model, max_steps=100)
 
@@ -463,26 +543,36 @@ def signal_handler(sig, frame):
 signal.signal(signal.SIGINT, signal_handler)
 signal.signal(signal.SIGTERM, signal_handler)
 
-if __name__ == "__main__":
-    BRIDGE = PlaywrightBridge()
-    
+def run_agent():
     user_request = (
         "You are a MOBILE SIGN-UP TESTING AGENT using a RATING-FIRST strategy.\n"
+        f"TARGET URL: {DEFAULT_TARGET_URL}\n\n"
         "MISSION:\n"
         "1. THE BROWSER IS ALREADY AT THE SIGN-UP PAGE. DO NOT attempt to navigate or open URLs.\n"
         "2. Every time you encounter a NEW screen, run `perceive_screen` ONCE to rate the UI/UX for the report.\n"
-        "3. For ALL purposeful actions (clicks, typing), use programmatic methods:\n"
-        "   - Use `identify_website()` to find fields and buttons with their pixel-center coordinates.\n"
-        "   - Use `click_at_position(x, y)` with the exact pixels found by `identify_website` to proceed.\n"
-        "   - Use `native_fill(name, value)` to populate form fields.\n"
-        "4. PROCEED until you have attempted a complete sign-up flow.\n"
-        "5. FINALLY, call `generate_report` with a comprehensive assessment based on your `perceive_screen` observations.\n"
-        "\n"
-        "RULES:\n"
-        "- `perceive_screen` is for analysis ONLY. Do not use its output for clicking coordinates.\n"
-        "- `identify_website` is your primary source for action coordinates.\n"
+        "3. Use `identify_website()` to map the page fields, PIXEL COORDINATES, VISIBLE TEXT, and element states.\n"
+        "4. TRADITIONAL SIGN-UP ONLY: Always use the email-based sign-up flow. NEVER click on Google, Facebook, Apple, or other social login buttons.\n"
+        "5. For ALL purposeful actions, use programmatic methods: click by coordinates, then type.\n"
+        "   - CLICK TO FOCUS: You MUST `click_at_position(x, y)` on a text field BEFORE using `type_text` to enter data.\n"
+        "   - ANTI-DETECTION: Use realistic, non-generic names (e.g., 'Julian Thompson') and plausible emails.\n"
+        "6. EMAIL VERIFICATION: If the site asks for email, use `temp_mail(action='generate')` for an address. "
+        "   If you need to check the code, use `temp_mail(action='check', email='...')`. Wait 10-15s between checks if needed.\n"
+        "7. STABLE INCREMENTAL REPORTING: Build your 12-section report PIECE BY PIECE to avoid syntax errors.\n"
+        "   - Whenever you finish analyzing a section (e.g., UI Consistency, Accessibility), call `add_to_report(content=\"... section content ...\")`.\n"
+        "   - Fill out all 12 sections of the provided template incrementally.\n"
+        "   - ONCE REPORTING IS COMPLETE, call `finalize_report()` to save the file.\n\n"
+        "REPORT TEMPLATE:\n"
+        + REPORT_TEMPLATE_MD.replace("{url}", DEFAULT_TARGET_URL).replace("{date}", datetime.now().strftime("%Y-%m-%d")) +
+        "\n\nRULES:\n"
         "- Perform actions ONE BY ONE.\n"
-        "- UNLIMITED steps: Take as long as needed to be thorough.\n"
+        "- UNLIMITED steps allowed.\n"
+        "- PROCEED until completion or an INSURMOUNTABLE roadblock.\n"
+    )
+
+    agent = CodeAgent(
+        tools=tools, 
+        model=brain_model, 
+        max_steps=100
     )
     
     print("Agent starting task...")
@@ -491,5 +581,10 @@ if __name__ == "__main__":
     except Exception as e:
         print(f"Agent Error: {e}")
     finally:
+        global BRIDGE
         if BRIDGE:
             BRIDGE.shutdown()
+
+if __name__ == "__main__":
+    BRIDGE = PlaywrightBridge()
+    run_agent()
