@@ -19,19 +19,27 @@ from smolagents import CodeAgent, Tool, Model
 from smolagents.models import ChatMessage, MessageRole
 from playwright.sync_api import sync_playwright
 
+#   version 080226 @ 03:00
+#   Signup flow + email verification
+#   Captcha
+#   Tester profile
+
 # --- Screenshot/Image Safety ---
 from PIL import ImageFile
+
 ImageFile.LOAD_TRUNCATED_IMAGES = True
 
 # --- Configuration ---
-MODEL_ID = "ByteDance-Seed/UI-TARS-2B-SFT"  
+MODEL_ID = "ByteDance-Seed/UI-TARS-2B-SFT" #
 OPENROUTER_API_KEY = "YOUR_OPENROUTER_API_KEY"
 REASONER_MODEL_ID = "openrouter/pony-alpha"
 DEFAULT_TARGET_URL = "https://home.deriv.com/dashboard/signup?lang=en"
 
+
 # --- Playwright Bridge for Multi-threading Support ---
 class PlaywrightBridge:
     """Centralizes Playwright operations in a single background thread to avoid greenlet errors."""
+
     def __init__(self, target_url=None):
         self.cmd_queue = queue.Queue()
         self.target_url = target_url or DEFAULT_TARGET_URL
@@ -41,6 +49,7 @@ class PlaywrightBridge:
 
     def _run_loop(self):
         with sync_playwright() as p:
+            extension_path = os.path.abspath("./chromium")
             print("Initializing Playwright Bridge in background thread...")
             browser = p.chromium.launch(
                 headless=False,
@@ -49,27 +58,31 @@ class PlaywrightBridge:
             # Emulate iPhone 12
             context = browser.new_context(
                 **p.devices['iPhone 12'],
-                record_video_dir="recordings/"
+                record_video_dir="recordings/",
+                args=[
+                    f"--disable-extensions-except={extension_path}",
+                    f"--load-extension={extension_path}",
+                ],
             )
             page = context.new_page()
-            
+
             print(f"Navigating to {self.target_url}...")
             page.goto(self.target_url)
             page.wait_for_load_state("networkidle")
             time.sleep(3)
-            
+
             self.page = page
             self.context = context
             self.browser = browser
             self.playwright = p
-            
+
             # Get internal viewport size for scaling
             self.viewport_size = page.viewport_size or {"width": 390, "height": 844}
             self.initialized.set()
 
             while True:
                 cmd_func, args, kwargs, result_queue = self.cmd_queue.get()
-                if cmd_func is None: # Shutdown signal
+                if cmd_func is None:  # Shutdown signal
                     break
                 try:
                     res = cmd_func(self.page, *args, **kwargs)
@@ -92,6 +105,7 @@ class PlaywrightBridge:
     def shutdown(self):
         self.cmd_queue.put((None, None, None, None))
         self.thread.join(timeout=5)
+
 
 # Global bridge instance
 BRIDGE = None
@@ -180,17 +194,18 @@ screen_lock = threading.Lock()
 # --- Perception Setup (Local UI-TARS) ---
 print("Initializing local UI-TARS Perception Engine (4-bit)...")
 processor = AutoProcessor.from_pretrained(
-    MODEL_ID, 
-    use_fast=False, 
+    MODEL_ID,
+    use_fast=False,
     trust_remote_code=True,
     size={"shortest_edge": 224, "longest_edge": 224}
 )
 
 quantization_config = BitsAndBytesConfig(
     load_in_4bit=True,
-    bnb_4bit_compute_dtype=torch.float16,
+    bnb_4bit_compute_dtype=torch.bfloat16,
     bnb_4bit_use_double_quant=True,
     bnb_4bit_quant_type="nf4",
+    llm_int8_enable_fp32_cpu_offload=True,
 )
 
 model = AutoModelForImageTextToText.from_pretrained(
@@ -200,13 +215,14 @@ model = AutoModelForImageTextToText.from_pretrained(
     device_map="auto"
 )
 
+
 # --- OpenRouter Model for Agent Reasoning ---
 class OpenRouterModel(Model):
     def __init__(self, api_key: str, model_id: str):
         self.api_key = api_key
         self.model_id = model_id
         self.url = "https://openrouter.ai/api/v1/chat/completions"
-    
+
     def generate(self, messages, stop_sequences=None, grammar=None, **kwargs):
         formatted_messages = []
         for msg in messages:
@@ -215,18 +231,18 @@ class OpenRouterModel(Model):
                 formatted_messages.append({"role": role, "content": msg.content})
             elif isinstance(msg, dict):
                 formatted_messages.append(msg)
-        
+
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json"
         }
-        
+
         data = {
             "model": self.model_id,
             "messages": formatted_messages,
             "max_tokens": kwargs.get("max_new_tokens", 1024)
         }
-        
+
         max_retries = 10
         backoff_factor = 2
         for attempt in range(max_retries):
@@ -242,13 +258,16 @@ class OpenRouterModel(Model):
                 status_code = getattr(e.response, 'status_code', 0) if hasattr(e, 'response') else 0
                 if status_code in [429, 500, 502, 503, 504] or status_code == 0:
                     wait_time = (backoff_factor ** attempt) + random.uniform(0, 1)
-                    print(f"Server error or Rate Limit ({status_code}). Retrying in {wait_time:.1f}s... (Attempt {attempt+1}/{max_retries})")
+                    print(
+                        f"Server error or Rate Limit ({status_code}). Retrying in {wait_time:.1f}s... (Attempt {attempt + 1}/{max_retries})")
                     time.sleep(wait_time)
                     continue
                 raise e
         raise Exception("Failed to get response after multiple retries.")
 
+
 brain_model = OpenRouterModel(api_key=OPENROUTER_API_KEY, model_id=REASONER_MODEL_ID)
+
 
 # --- Playwright-based Tools ---
 
@@ -256,7 +275,8 @@ class ScreenPerceptionTool(Tool):
     name = "perceive_screen"
     description = "PURELY FOR UI RATING & DOCUMENTATION. Analyzes the visual layout for the report."
     inputs = {
-        "focus_area": {"type": "string", "description": "Element/area to evaluate (e.g., 'consistency', 'accessibility')."}
+        "focus_area": {"type": "string",
+                       "description": "Element/area to evaluate (e.g., 'consistency', 'accessibility')."}
     }
     output_type = "string"
 
@@ -264,7 +284,7 @@ class ScreenPerceptionTool(Tool):
         # Capture screenshot from the bridge thread
         screenshot_bytes = BRIDGE.run_command(lambda p: p.screenshot())
         image = Image.open(BytesIO(screenshot_bytes))
-        
+
         prompt = f"""You are a UI Quality Assessment Expert. Generate a PURELY EVALUATIVE report on the current screen.
 DO NOT suggest actions or coordinates. Output only analysis.
 
@@ -277,7 +297,7 @@ DO NOT suggest actions or coordinates. Output only analysis.
 ## Context
 Analyze the {focus_area} in this screenshot. Your output will be used to populate a technical assessment report.
 """
-        
+
         messages = [{"role": "user", "content": [
             {"type": "image", "image": image},
             {"type": "text", "text": prompt}
@@ -288,7 +308,6 @@ Analyze the {focus_area} in this screenshot. Your output will be used to populat
 
         with torch.no_grad():
             output_ids = model.generate(**inputs, max_new_tokens=400)
-        
 
         description = processor.decode(output_ids[0][len(inputs.input_ids[0]):], skip_special_tokens=True).strip()
 
@@ -296,6 +315,7 @@ Analyze the {focus_area} in this screenshot. Your output will be used to populat
         filename = f"screenshot_{timestamp}.png"
         image.save(filename)
         return f"{description}\n\n[Screenshot saved as {filename}]"
+
 
 class ClickTool(Tool):
     name = "click_at_position"
@@ -323,6 +343,7 @@ class TypeTool(Tool):
         BRIDGE.run_command(lambda p, txt: p.keyboard.type(txt, delay=100), text)
         return f"Typed: {text}"
 
+
 class PressKeyTool(Tool):
     name = "press_key"
     description = "Presses a keyboard key (e.g., 'Tab', 'Enter', 'F5')."
@@ -333,6 +354,7 @@ class PressKeyTool(Tool):
         BRIDGE.run_command(lambda p, k: p.keyboard.press(k), key)
         time.sleep(0.5)
         return f"Pressed key: {key}"
+
 
 class ScrollTool(Tool):
     name = "scroll"
@@ -346,6 +368,7 @@ class ScrollTool(Tool):
         time.sleep(1)
         return f"Scrolled {direction}."
 
+
 class IdentifyWebsiteTool(Tool):
     name = "identify_website"
     description = "Programmatically analyzes the live DOM to find fields and buttons with their exact coordinates."
@@ -355,12 +378,13 @@ class IdentifyWebsiteTool(Tool):
     def forward(self):
         def extract_info(page):
             # Extract inputs (text, email, password, etc)
-            inputs_el = page.query_selector_all('input:not([type="radio"]):not([type="checkbox"]), textarea, [role="textbox"]')
+            inputs_el = page.query_selector_all(
+                'input:not([type="radio"]):not([type="checkbox"]), textarea, [role="textbox"]')
             fields = []
             for i in inputs_el[:15]:
                 name = i.get_attribute('name') or i.get_attribute('id') or 'unnamed'
                 box = i.bounding_box()
-                coord = f"({int(box['x'] + box['width']/2)}, {int(box['y'] + box['height']/2)})" if box else "Unknown"
+                coord = f"({int(box['x'] + box['width'] / 2)}, {int(box['y'] + box['height'] / 2)})" if box else "Unknown"
                 fields.append(f"- [Field] Name: {name}, Pixel-Center: {coord}")
 
             # Extract Radio Buttons and Checkboxes
@@ -371,8 +395,9 @@ class IdentifyWebsiteTool(Tool):
                 name = c.get_attribute('name') or c.get_attribute('id') or 'unnamed'
                 is_checked = c.is_checked()
                 box = c.bounding_box()
-                coord = f"({int(box['x'] + box['width']/2)}, {int(box['y'] + box['height']/2)})" if box else "Unknown"
-                choices.append(f"- [{type_name.capitalize()}] Name: {name}, Checked: {is_checked}, Pixel-Center: {coord}")
+                coord = f"({int(box['x'] + box['width'] / 2)}, {int(box['y'] + box['height'] / 2)})" if box else "Unknown"
+                choices.append(
+                    f"- [{type_name.capitalize()}] Name: {name}, Checked: {is_checked}, Pixel-Center: {coord}")
 
             # Extract Select Dropdowns
             selects_el = page.query_selector_all('select')
@@ -381,7 +406,7 @@ class IdentifyWebsiteTool(Tool):
                 name = s.get_attribute('name') or s.get_attribute('id') or 'unnamed'
                 val = s.evaluate("node => node.value")
                 box = s.bounding_box()
-                coord = f"({int(box['x'] + box['width']/2)}, {int(box['y'] + box['height']/2)})" if box else "Unknown"
+                coord = f"({int(box['x'] + box['width'] / 2)}, {int(box['y'] + box['height'] / 2)})" if box else "Unknown"
                 selects.append(f"- [Select] Name: {name}, Current Value: {val}, Pixel-Center: {coord}")
 
             # Extract buttons
@@ -390,7 +415,7 @@ class IdentifyWebsiteTool(Tool):
             for b in buttons_el[:15]:
                 text = (b.inner_text() or b.get_attribute('aria-label') or 'Button').strip()
                 box = b.bounding_box()
-                coord = f"({int(box['x'] + box['width']/2)}, {int(box['y'] + box['height']/2)})" if box else "Unknown"
+                coord = f"({int(box['x'] + box['width'] / 2)}, {int(box['y'] + box['height'] / 2)})" if box else "Unknown"
                 btns.append(f"- [Button] Text: {text}, Pixel-Center: {coord}")
 
             # Extract visible text (headings, paragraphs, labels)
@@ -421,12 +446,14 @@ TEMP_MAIL_SESSION = {
 
 REPORT_BUFFER = []
 
+
 class TempMailTool(Tool):
     name = "temp_mail"
     description = "Handles temporary email generation and inbox checking for verification codes."
     inputs = {
         "action": {"type": "string", "description": "'generate' to get a new email, or 'check' to read messages."},
-        "email": {"type": "string", "description": "The email address to check (required for 'check' action).", "nullable": True}
+        "email": {"type": "string", "description": "The email address to check (required for 'check' action).",
+                  "nullable": True}
     }
     output_type = "string"
 
@@ -438,18 +465,18 @@ class TempMailTool(Tool):
                 domains_resp = requests.get("https://api.mail.tm/domains", timeout=10)
                 domains_resp.raise_for_status()
                 domain = domains_resp.json()['hydra:member'][0]['domain']
-                
+
                 # 2. Create Account
                 username = "".join(random.choices(string.ascii_lowercase + string.digits, k=10))
                 password = "".join(random.choices(string.ascii_letters + string.digits, k=12))
                 address = f"{username}@{domain}"
-                
+
                 create_resp = requests.post("https://api.mail.tm/accounts", json={
                     "address": address,
                     "password": password
                 }, timeout=10)
                 create_resp.raise_for_status()
-                
+
                 # 3. Get Token
                 token_resp = requests.post("https://api.mail.tm/token", json={
                     "address": address,
@@ -457,38 +484,39 @@ class TempMailTool(Tool):
                 }, timeout=10)
                 token_resp.raise_for_status()
                 token = token_resp.json()['token']
-                
+
                 TEMP_MAIL_SESSION["email"] = address
                 TEMP_MAIL_SESSION["password"] = password
                 TEMP_MAIL_SESSION["token"] = token
-                
+
                 return f"Generated email: {address} (Session active)"
 
             elif action == "check":
                 if not TEMP_MAIL_SESSION["token"]:
                     return "Error: No active email session. Generate an email first."
-                
+
                 headers = {"Authorization": f"Bearer {TEMP_MAIL_SESSION['token']}"}
-                
+
                 # 4. List Messages
                 msg_list_resp = requests.get("https://api.mail.tm/messages", headers=headers, timeout=10)
                 msg_list_resp.raise_for_status()
                 messages = msg_list_resp.json()['hydra:member']
-                
+
                 if not messages:
                     return "Inbox is empty."
-                
+
                 # 5. Read Latest Message
                 msg_id = messages[0]['id']
                 msg_detail_resp = requests.get(f"https://api.mail.tm/messages/{msg_id}", headers=headers, timeout=10)
                 msg_detail_resp.raise_for_status()
                 msg_data = msg_detail_resp.json()
-                
+
                 return f"From: {msg_data['from']['address']}\nSubject: {msg_data['subject']}\nContent: {msg_data['text']}"
-            
+
             return "Invalid action. Use 'generate' or 'check'."
         except Exception as e:
             return f"Mail.tm Error: {str(e)}. Please try again."
+
 
 class AddToReportTool(Tool):
     name = "add_to_report"
@@ -503,6 +531,7 @@ class AddToReportTool(Tool):
         REPORT_BUFFER.append(content)
         return f"Section added. Buffer now has {len(REPORT_BUFFER)} sections."
 
+
 class FinalizeReportTool(Tool):
     name = "finalize_report"
     description = "Compiles all buffered sections and saves the final assessment report as a .txt file."
@@ -513,26 +542,28 @@ class FinalizeReportTool(Tool):
         global REPORT_BUFFER
         if not REPORT_BUFFER:
             return "Error: Report buffer is empty. Add sections first."
-        
+
         final_content = "\n\n".join(REPORT_BUFFER)
         with open("mobile_signup_report.txt", "w") as f:
             f.write(final_content)
-        
-        REPORT_BUFFER = [] # Clear for next run
+
+        REPORT_BUFFER = []  # Clear for next run
         return "Report finalized and saved successfully as mobile_signup_report.txt."
 
+
 tools = [
-    ScreenPerceptionTool(), 
-    ClickTool(), 
-    TypeTool(), 
-    PressKeyTool(), 
-    ScrollTool(), 
-    IdentifyWebsiteTool(), 
+    ScreenPerceptionTool(),
+    ClickTool(),
+    TypeTool(),
+    PressKeyTool(),
+    ScrollTool(),
+    IdentifyWebsiteTool(),
     TempMailTool(),
     AddToReportTool(),
     FinalizeReportTool()
 ]
 agent = CodeAgent(tools=tools, model=brain_model, max_steps=100)
+
 
 def signal_handler(sig, frame):
     print("\nInterrupt received. Closing safely...")
@@ -540,41 +571,44 @@ def signal_handler(sig, frame):
         BRIDGE.shutdown()
     sys.exit(0)
 
+
 signal.signal(signal.SIGINT, signal_handler)
 signal.signal(signal.SIGTERM, signal_handler)
 
+
 def run_agent():
     user_request = (
-        "You are a MOBILE SIGN-UP TESTING AGENT using a RATING-FIRST strategy.\n"
-        f"TARGET URL: {DEFAULT_TARGET_URL}\n\n"
-        "MISSION:\n"
-        "1. THE BROWSER IS ALREADY AT THE SIGN-UP PAGE. DO NOT attempt to navigate or open URLs.\n"
-        "2. Every time you encounter a NEW screen, run `perceive_screen` ONCE to rate the UI/UX for the report.\n"
-        "3. Use `identify_website()` to map the page fields, PIXEL COORDINATES, VISIBLE TEXT, and element states.\n"
-        "4. TRADITIONAL SIGN-UP ONLY: Always use the email-based sign-up flow. NEVER click on Google, Facebook, Apple, or other social login buttons.\n"
-        "5. For ALL purposeful actions, use programmatic methods: click by coordinates, then type.\n"
-        "   - CLICK TO FOCUS: You MUST `click_at_position(x, y)` on a text field BEFORE using `type_text` to enter data.\n"
-        "   - ANTI-DETECTION: Use realistic, non-generic names (e.g., 'Julian Thompson') and plausible emails.\n"
-        "6. EMAIL VERIFICATION: If the site asks for email, use `temp_mail(action='generate')` for an address. "
-        "   If you need to check the code, use `temp_mail(action='check', email='...')`. Wait 10-15s between checks if needed.\n"
-        "7. STABLE INCREMENTAL REPORTING: Build your 12-section report PIECE BY PIECE to avoid syntax errors.\n"
-        "   - Whenever you finish analyzing a section (e.g., UI Consistency, Accessibility), call `add_to_report(content=\"... section content ...\")`.\n"
-        "   - Fill out all 12 sections of the provided template incrementally.\n"
-        "   - ONCE REPORTING IS COMPLETE, call `finalize_report()` to save the file.\n\n"
-        "REPORT TEMPLATE:\n"
-        + REPORT_TEMPLATE_MD.replace("{url}", DEFAULT_TARGET_URL).replace("{date}", datetime.now().strftime("%Y-%m-%d")) +
-        "\n\nRULES:\n"
-        "- Perform actions ONE BY ONE.\n"
-        "- UNLIMITED steps allowed.\n"
-        "- PROCEED until completion or an INSURMOUNTABLE roadblock.\n"
+            "You are a MOBILE SIGN-UP TESTING AGENT using a RATING-FIRST strategy.\n"
+            f"TARGET URL: {DEFAULT_TARGET_URL}\n\n"
+            "MISSION:\n"
+            "1. THE BROWSER IS ALREADY AT THE SIGN-UP PAGE. DO NOT attempt to navigate or open URLs.\n"
+            "2. Every time you encounter a NEW screen, run `perceive_screen` ONCE to rate the UI/UX for the report.\n"
+            "3. Use `identify_website()` to map the page fields, PIXEL COORDINATES, VISIBLE TEXT, and element states.\n"
+            "4. TRADITIONAL SIGN-UP ONLY: Always use the email-based sign-up flow. NEVER click on Google, Facebook, Apple, or other social login buttons.\n"
+            "5. For ALL purposeful actions, use programmatic methods: click by coordinates, then type.\n"
+            "   - CLICK TO FOCUS: You MUST `click_at_position(x, y)` on a text field BEFORE using `type_text` to enter data.\n"
+            "   - ANTI-DETECTION: Use realistic, non-generic names (e.g., 'Julian Thompson') and plausible emails.\n"
+            "6. EMAIL VERIFICATION: If the site asks for email, use `temp_mail(action='generate')` for an address. "
+            "   If you need to check the code, use `temp_mail(action='check', email='...')`. Wait 10-15s between checks if needed.\n"
+            "7. STABLE INCREMENTAL REPORTING: Build your 12-section report PIECE BY PIECE to avoid syntax errors.\n"
+            "   - Whenever you finish analyzing a section (e.g., UI Consistency, Accessibility), call `add_to_report(content=\"... section content ...\")`.\n"
+            "   - Fill out all 12 sections of the provided template incrementally.\n"
+            "   - ONCE REPORTING IS COMPLETE, call `finalize_report()` to save the file.\n\n"
+            "REPORT TEMPLATE:\n"
+            + REPORT_TEMPLATE_MD.replace("{url}", DEFAULT_TARGET_URL).replace("{date}",
+                                                                              datetime.now().strftime("%Y-%m-%d")) +
+            "\n\nRULES:\n"
+            "- Perform actions ONE BY ONE.\n"
+            "- UNLIMITED steps allowed.\n"
+            "- PROCEED until completion or an INSURMOUNTABLE roadblock.\n"
     )
 
     agent = CodeAgent(
-        tools=tools, 
-        model=brain_model, 
+        tools=tools,
+        model=brain_model,
         max_steps=100
     )
-    
+
     print("Agent starting task...")
     try:
         agent.run(user_request)
@@ -584,6 +618,7 @@ def run_agent():
         global BRIDGE
         if BRIDGE:
             BRIDGE.shutdown()
+
 
 if __name__ == "__main__":
     BRIDGE = PlaywrightBridge()

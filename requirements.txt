@@ -1,0 +1,10 @@
+torch torchvision --index-url https://download.pytorch.org/whl/cu126
+transformers>=4.40.0
+bitsandbytes
+huggingface-hub
+git+https://github.com/huggingface/smolagents.git
+requests
+beautifulsoup4
+pillow
+playwright
+numpy<2.0
