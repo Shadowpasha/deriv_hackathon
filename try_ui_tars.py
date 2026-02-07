@@ -26,7 +26,7 @@ scr_width, scr_height = pyautogui.size()
 
 # Maintain message history for multi-turn agent
 messages = []
-task_instruction = "go to the borwser on the top left and click on get started button"
+task_instruction = "you are a browser agent. you need to open google chrome and go to google.com"
 
 print(f"Starting agent with instruction: {task_instruction}")
 

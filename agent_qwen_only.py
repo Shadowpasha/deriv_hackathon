@@ -17,17 +17,22 @@ from smolagents.models import ChatMessage, MessageRole
 
 # --- Configuration ---
 MODEL_ID = "Qwen/Qwen2-VL-2B-Instruct"  
+HF_TOKEN = os.getenv("HF_TOKEN")
 
 # --- Threading Lock for Screenshot Safety ---
 screen_lock = threading.Lock()
+from PIL import ImageFile
+ImageFile.LOAD_TRUNCATED_IMAGES = True
 
 # --- Perception Setup (Unified Model) ---
 print(f"Initializing Unified Qwen2-VL Engine ({MODEL_ID})...")
+# Qwen2-VL uses dynamic resolution, we don't strictly enforce size here to allow it to resize smartly
+# min_pixels and max_pixels can be passed to the processor call if needed
 processor = AutoProcessor.from_pretrained(
     MODEL_ID, 
-    use_fast=False, 
+    use_fast=True, 
     trust_remote_code=True,
-    size={"shortest_edge": 224, "longest_edge": 224}
+    token=HF_TOKEN
 )
 
 quantization_config = BitsAndBytesConfig(
@@ -37,11 +42,13 @@ quantization_config = BitsAndBytesConfig(
     bnb_4bit_quant_type="nf4",
 )
 
+# Use strict device map to avoid "auto" overhead if possible, or fallback to auto
 model = AutoModelForImageTextToText.from_pretrained(
     MODEL_ID,
     trust_remote_code=True,
     quantization_config=quantization_config,
-    device_map="auto"
+    device_map={"": 0}, # Try to force all to GPU 0 to avoid CPU offload overhead/duplication
+    token=HF_TOKEN
 )
 
 # --- Screen Recording Helper ---
@@ -341,7 +348,6 @@ class ScreenRecorderTool(Tool):
     }
     output_type = "string"
 
-    def forward(self, action: str):
     def forward(self, action: str):
         if "start" in action.lower():
             recorder.start()
