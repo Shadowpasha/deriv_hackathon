@@ -1,0 +1,16 @@
+﻿(function () {
+  const origFetch = window.fetch;
+  window.fetch = async function (input, init) {
+    const start = performance.now();
+    try {
+      const res = await origFetch(input, init);
+      const dur = (performance.now() - start).toFixed(1);
+      console.log(`[API] ${typeof input === 'string' ? input : input.url} -> ${res.status} in ${dur} ms`);
+      return res;
+    } catch (e) {
+      const dur = (performance.now() - start).toFixed(1);
+      console.warn(`[API] FAILED ${typeof input === 'string' ? input : input.url} in ${dur} ms`, e);
+      throw e;
+    }
+  };
+})();

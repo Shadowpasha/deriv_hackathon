@@ -1,0 +1,49 @@
+﻿/* Scripts.BootstrapScripts */
+(function () {
+  if (window.__bootstrapScriptsLoaded) return;
+  window.__bootstrapScriptsLoaded = true;
+
+  const BASE = "/dashboard/scripts/dashboard.UserScripts.";
+
+  function load(name, attrs = {}) {
+    return new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = BASE + name + ".js" +(attrs.version ? attrs.version : "");
+      if (attrs.async) s.async = true;
+      if (attrs.defer) s.defer = true;
+      if (attrs.type) s.type = attrs.type;
+      s.onload = resolve;
+      s.onerror = (e) => {
+        console.warn("Failed to load", name, e);
+        reject(e);
+      };
+      document.head.appendChild(s);
+    });
+  }
+
+  // Independent scripts – no dependency, safe to run as soon as they load
+  const asyncScripts = [
+    { name: "LoadFonts", version: "?v=1.1.2" },
+    { name: "GTM", version: "?v=1.2.1" },
+    { name: "DerivDatadog", version: "?v=1.0.3" },
+    { name: "MarketingUtilsCookieCDN", version: "?v=2.2.0" },
+    { name: "ConsoleOverride", version: "?v=1.1.0" },
+    { name: "CachingScript", version: "?v=1.0.3" },
+    { name: "LoadTurnstile", version: "?v=1.0.1" },
+    { name: "Bigjs", version: "?v=7.0.1" },
+  ];
+
+  // Ordered / dependent scripts – must preserve execution sequence
+  const deferChain = [
+    // { name: "CachingScript", version: "?v=1.0.3" },
+  ];
+
+  // Fire async scripts (independent)
+  asyncScripts.forEach((s) => load(s.name, { async: true, version: s.version }));
+
+  // Chain defer scripts (preserve order)
+  deferChain.reduce(
+    (p, s) => p.then(() => load(s.name, { defer: true, version: s.version })),
+    Promise.resolve()
+  );
+})();

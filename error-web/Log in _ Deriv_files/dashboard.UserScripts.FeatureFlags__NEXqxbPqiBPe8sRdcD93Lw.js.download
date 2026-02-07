@@ -1,0 +1,150 @@
+﻿/**
+ * Feature Flags System with Versioning
+ * 
+ * VERSION USAGE:
+ * - Increment VERSION when changing default values, adding or removing flags
+ * - When version changes, all users get the new defaults
+ * - Between versions, user preferences are preserved
+ * 
+ * RULES:
+ * - Flag names must be UPPERCASE with underscores
+ * - Access flags at https://home.deriv.com/dashboard/dev/flags
+ * - Include the release date in the format - Jan 01, 2025 -  for easier tracking and managing tech debt
+ */
+
+// Current version - increment when changing defaults, adding or removing flags
+var VERSION = "1.2.61";
+
+// Define feature flags with default values
+var FEATURE_FLAGS = [
+    { name: "MOCK_SOCIAL_LOGIN", enabled: false },
+    { name: "ENABLE_CONSOLE_LOGS", enabled: false },
+    { name: "ENABLE_TIER_CLIENTS", enabled: false },
+    { name: "ENABLE_REGULATED_ACCOUNTS", enabled: false },
+    { name: "CRYPTO_DEPOSIT_HIGHLIGHT", enabled: true },
+    { name: "NEW_PII_API", enabled: false },
+    { name: "CHANGE_CLIENT_ACCOUNT_API", enabled: false },
+    { name: "SKIP_EMAIL_OTP", enabled: false },
+    { name: "SAVE_ONBOARDING_PROGRESS", enabled: false },
+    { name: "PAYMENT_AGENT_FLOW", enabled: true },
+    { name: "STREAMLINE_VIDEO", enabled: false },
+    { name: "ORY_AUTHENTICATION", enabled: true, releaseDate: "Nov 19, 2025" },
+    { name: "PORTFOLIO_CONVERT_FLOW", enabled: false },
+    { name: "NEW_ARCHITECTURE_PROFILE", enabled: false },
+    { name: "NEW_ARCHITECTURE_OPTIONS", enabled: false },
+    { name: "NEW_ARCHITECTURE_CFDS", enabled: false },
+    { name: "ORY_NAVIGATION_FIX", enabled: false },
+    { name: "TRANSFER_SUCCESS_SCREEN_UPDATE", enabled: false },
+    { name: "SHOW_PLATFORMS_SECTION", enabled: false },
+    { name: "ORY_SOCIAL_SIGNUP_FIXES", enabled: true },
+    { name: "ORY_THIRD_PARTY_INTEGRATIONS", enabled: true },
+    { name: "KYC_IFRAME_IMPROVEMENT", enabled: false },
+    { name: "CFPAGES_THIRDPARTY_WHITELISTING", enabled: false },
+    { name: "ENABLE_NEW_NICKNAME_FLOW", enabled: false },
+    { name: "DEPOSIT_OPTIMIZATION", enabled: true },
+    { name: "TEST_ZUPLO_PERFORMANCE", enabled: false },
+    { name: "HIDE_PHONENUMBER_SIGNUP", enabled: true },
+    { name: "ENABLE_FEDCM", enabled: true },
+    { name: "FORGOT_PASSWORD_FLOW", enabled: true },
+    { name: "PASSKEYS", enabled: true },
+    { name: "KYC_APPROVED_SCREEN_UI_IMPROVEMENT", enabled: false },
+    { name: "ENABLE_FEDCM_IFRAME", enabled: true },
+    { name: "CTRADER_ACTION_UPDATE", enabled: false },
+    { name: "OPTIONS_IMPROVEMENT", enabled: true },
+    { name: "ENABLE_FEDCM_LOADER", enabled: true },
+    { name: "REAUTH_PASSKEYS", enabled: true },
+    { name: "USDT_TRON", enabled: true },
+    { name: "CFD_NEW_LAYOUT", enabled: true },
+    { name: "CFD_NO_FUNDS_HEADER", enabled: false },
+    { name: "PERFORMANCE_IMPROVEMENTS", enabled: false },
+    { name: "PROFILE_IMPROVEMENTS", enabled: true },
+    { name: "NICKNAME_UPDATES", enabled: false },
+    { name: "HOME_IMPROVEMENTS", enabled: false },
+    { name: "ENABLE_FEDCM_LOGIN", enabled: false },
+    { name: "CANARY_CASHIER_URL", enabled: false },
+    { name: "CRYPTO_TO_TRADING_TRANSFER", enabled: true },
+    { name: "DTRADER_TRANSFER_FLOW", enabled: false },
+    { name: "HIDE_PHONENUMBER_VALIDATION_MESSAGE", enabled: false },
+    { name: "SHOW_KYC_IN_ONBOARDING", enabled: false },
+    { name: "HAVE_REFERRAL_CODE", enabled: false },
+    { name: "SHOW_MT5_CRYPTO", enabled: false },
+];
+
+// Initialize or update feature flags
+(function initFeatureFlags() {
+
+    // Get stored data
+    const storedData = localStorage.getItem("_dashboard:featureFlags");
+    const stored = storedData ? JSON.parse(storedData) : null;
+
+    // Check if we need to update flags
+    const needsUpdate = !stored ||
+        stored.version !== VERSION ||
+        !haveSameFlags(FEATURE_FLAGS, stored.flags);
+
+    if (needsUpdate) {
+        // If version changed, use defaults; otherwise preserve user settings
+        const flags = !stored || stored.version !== VERSION
+            ? FEATURE_FLAGS
+            : mergeFlags(FEATURE_FLAGS, stored.flags);
+
+        // Save to localStorage
+        localStorage.setItem("_dashboard:featureFlags", JSON.stringify({
+            version: VERSION,
+            flags: flags
+        }));
+    }
+})();
+
+// Helper: Check if flag arrays have the same flags
+function haveSameFlags(newFlags, savedFlags) {
+    if (!savedFlags || newFlags.length !== savedFlags.length) return false;
+
+    // Check if all flags exist with same defaults
+    return newFlags.every(newFlag => {
+        const savedFlag = savedFlags.find(f => f.name === newFlag.name);
+        return savedFlag && savedFlag.enabled === newFlag.enabled;
+    });
+}
+
+// Helper: Merge new flags with saved user preferences
+function mergeFlags(newFlags, savedFlags) {
+    return newFlags.map(newFlag => {
+        const savedFlag = savedFlags.find(f => f.name === newFlag.name);
+        return {
+            name: newFlag.name,
+            enabled: savedFlag ? savedFlag.enabled : newFlag.enabled,
+            releaseDate: savedFlag ? savedFlag.releaseDate : newFlag.releaseDate
+        };
+    });
+}
+
+// Global: Toggle a feature flag
+globalThis.toggleFeatureFlag = function (flagName) {
+    if (!flagName) return;
+
+    const storedData = localStorage.getItem("_dashboard:featureFlags");
+    if (!storedData) {
+        location.reload();
+        return;
+    }
+
+    const data = JSON.parse(storedData);
+    data.flags = data.flags.map(flag =>
+        flag.name === flagName
+            ? { ...flag, enabled: !flag.enabled }
+            : flag
+    );
+
+    localStorage.setItem("_dashboard:featureFlags", JSON.stringify(data));
+};
+
+// Global: Get a feature flag value
+globalThis._getFeatureFlagValueByName = function (flagName) {
+    const storedData = localStorage.getItem("_dashboard:featureFlags");
+    if (!storedData) return null;
+
+    const data = JSON.parse(storedData);
+    const flag = data.flags.find(flag => flag.name === flagName);
+    return flag?.staging ? flag?.staging : (flag?.enabled || false);
+};
