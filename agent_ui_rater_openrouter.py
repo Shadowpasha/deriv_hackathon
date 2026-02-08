@@ -330,8 +330,10 @@ Example: [Next Button] (500, 420)
             except ValueError:
                 continue
 
+        if not os.path.exists("screenshots"):
+            os.makedirs("screenshots")
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        filename = f"screenshot_{timestamp}.png"
+        filename = f"screenshots/screenshot_{timestamp}.png"
         image.save(filename)
         
         final_output = f"Viewport Size: {vw}x{vh}\n{description}\n\n[Screenshot saved as {filename}]"
