@@ -29,6 +29,43 @@ OPENROUTER_API_KEY = "YOUR_OPENROUTER_API_KEY"
 REASONER_MODEL_ID = "openrouter/pony-alpha"
 DEFAULT_TARGET_URL = "https://home.deriv.com/dashboard/signup-email?residence=aw&utm_source="
 
+# --- User Profiles ---
+USER_PROFILES = {
+    "VERY_INEXPERIENCED": {
+        "name": "Doris (Retired Librarian)",
+        "tech_level": "Very Low",
+        "description": (
+            "You are Doris, a 72-year-old retired librarian. You are very cautious and easily overwhelmed by modern interfaces. "
+            "You struggle to find buttons if they aren't clearly labeled with text. You avoid technical jargon and prefer "
+            "step-by-step guidance. If something isn't obvious, you might get stuck or ask for help. "
+            "Your report should focus heavily on clarity, font size, and whether the flow feels 'safe' and 'easy'."
+        ),
+        "behavior": "Extremely thorough but slow. Tends to over-analyze simple text. Gets confused by icons without labels."
+    },
+    "AVERAGE": {
+        "name": "Mark (Retail Manager)",
+        "tech_level": "Moderate",
+        "description": (
+            "You are Mark, a 35-year-old retail manager. You use your phone for banking, social media, and shopping. "
+            "You are familiar with standard web patterns like hamburger menus and 'Next' buttons. "
+            "You want things to 'just work' and don't have much patience for bugs, but you can usually figure things out. "
+            "Your report should focus on efficiency and standard usability conventions."
+        ),
+        "behavior": "Practical and efficient. Follows common paths without much thought unless something breaks."
+    },
+    "TECH_SAVVY": {
+        "name": "Alex (Software Engineer)",
+        "tech_level": "High",
+        "description": (
+            "You are Alex, a 24-year-old software engineer. You are extremely tech-savvy and impatient with slow or poorly designed UIs. "
+            "You notice subtle issues like inconsistent spacing, slow transitions, and lack of keyboard accessibility. "
+            "You expect a high level of polish and advanced features. "
+            "Your report should be very critical, focusing on technical debt, performance, and 'pro' features (or lack thereof)."
+        ),
+        "behavior": "Moves very fast. Looks for shortcuts. Expects high-quality animations and immediate feedback."
+    }
+}
+
 # --- Playwright Bridge for Multi-threading Support ---
 class PlaywrightBridge:
     """Centralizes Playwright operations in a single background thread to avoid greenlet errors."""
@@ -111,8 +148,9 @@ REPORT_TEMPLATE_MD = """
 - **Test Date**: {date}
 - **Environment**: Mobile (iPhone 12 Emulation)
 - **Resolution**: 390x844
-- **Browser**:  Chromium
-- **Tester Level**: Expert (AI Agent)
+- [ ] Browser:  Chromium
+- **Tester Profile**: {profile_name} ({profile_level})
+- **Tester Persona**: {profile_desc}
 
 ## 2. Test Scope
 - [ ] Layout & visual consistency
@@ -253,8 +291,8 @@ class OpenRouterModel(Model):
                     time.sleep(wait_time)
                     continue
                 raise e
+        
         raise Exception("Failed to get response after multiple retries.")
-
 brain_model = OpenRouterModel(api_key=OPENROUTER_API_KEY, model_id=REASONER_MODEL_ID)
 
 # --- Playwright-based Tools ---
@@ -269,11 +307,24 @@ class ScreenPerceptionTool(Tool):
 
     def forward(self, focus_area: str):
         # Capture screenshot and CURRENT viewport size from the bridge thread
-        def get_screenshot_and_size(p):
-            return p.screenshot(), p.viewport_size
+        def get_screen_data(p):
+            return p.screenshot(), p.viewport_size, p.content(), p.title(), p.url
             
-        screenshot_bytes, v_size = BRIDGE.run_command(get_screenshot_and_size)
+        screenshot_bytes, v_size, content, title, url = BRIDGE.run_command(get_screen_data)
         image = Image.open(BytesIO(screenshot_bytes))
+
+        # Fatal Error Detection
+        error_patterns = ["504 Gateway Time-out", "504 Gateway Timeout", "502 Bad Gateway", "500 Internal Server Error", "404 Not Found"]
+        detected_error = None
+        for pattern in error_patterns:
+            if pattern.lower() in title.lower() or pattern.lower() in content.lower():
+                detected_error = pattern
+                break
+        
+        if detected_error:
+            error_msg = f"FATAL WEBSITE ERROR DETECTED: {detected_error} on {url}. Starting report writing..."
+            WhatsAppTool().forward(error_msg)
+            return f"Viewport Size: {v_size['width']}x{v_size['height']}\n!!! FATAL ERROR DETECTED: {error_msg} !!!\nProceed to report writing immediately."
         
         # Use fallback if v_size is None
         vw = v_size['width'] if v_size else 390
@@ -467,6 +518,23 @@ class IdentifyWebsiteTool(Tool):
             visible_text = [t.inner_text().strip() for t in text_el if t.inner_text().strip() and t.is_visible()]
 
             res = "Playwright Live DOM Analysis:\n"
+            
+            # Fatal Error Detection
+            page_content = page.content()
+            page_title = page.title()
+            error_patterns = ["504 Gateway Time-out", "504 Gateway Timeout", "502 Bad Gateway", "500 Internal Server Error", "404 Not Found"]
+            
+            detected_error = None
+            for pattern in error_patterns:
+                if pattern.lower() in page_title.lower() or pattern.lower() in page_content.lower():
+                    detected_error = pattern
+                    break
+            
+            if detected_error:
+                error_msg = f"FATAL WEBSITE ERROR DETECTED: {detected_error} on {page.url}. Starting report writing..."
+                WhatsAppTool().forward(error_msg)
+                res += f"!!! ALERT: {error_msg} !!!\n"
+
             if fields: res += "Text Fields:\n" + "\n".join(fields) + "\n"
             if choices: res += "Selection (Radio/Checkbox):\n" + "\n".join(choices) + "\n"
             if selects: res += "Dropdowns:\n" + "\n".join(selects) + "\n"
@@ -568,6 +636,23 @@ class TempMailTool(Tool):
         except Exception as e:
             return f"Mail.tm Error: {str(e)}. Please try again."
 
+class WhatsAppTool(Tool):
+    name = "send_whatsapp"
+    description = "Sends a WhatsApp notification message to the user for status updates or fatal errors."
+    inputs = {"message": {"type": "string", "description": "The message to send."}}
+    output_type = "string"
+
+    def forward(self, message: str):
+        # URL encoding spaces
+        encoded_text = message.replace(" ", "+")
+        url = f"https://api.callmebot.com/whatsapp.php?phone=60182360513&text={encoded_text}&apikey=2174324"
+        try:
+            resp = requests.get(url, timeout=10)
+            resp.raise_for_status()
+            return f"WhatsApp message sent: {message}"
+        except Exception as e:
+            return f"Failed to send WhatsApp: {str(e)}"
+
 class AddToReportTool(Tool):
     name = "add_to_report"
     description = "Appends a section to the assessment report buffer."
@@ -595,6 +680,10 @@ class FinalizeReportTool(Tool):
             f.write(final_content)
         
         REPORT_BUFFER = []
+
+        # Notify via WhatsApp
+        WhatsAppTool().forward("UI Assessment Report has been finalized and saved.")
+        
         return "Report finalized and saved as mobile_signup_report.txt."
 
 tools = [
@@ -606,7 +695,8 @@ tools = [
     IdentifyWebsiteTool(), 
     TempMailTool(),
     AddToReportTool(),
-    FinalizeReportTool()
+    FinalizeReportTool(),
+    WhatsAppTool()
 ]
 
 brain_model = OpenRouterModel(api_key=OPENROUTER_API_KEY, model_id=REASONER_MODEL_ID)
@@ -621,8 +711,12 @@ def signal_handler(sig, frame):
 signal.signal(signal.SIGINT, signal_handler)
 signal.signal(signal.SIGTERM, signal_handler)
 
-def run_agent():
+def run_agent(profile_key="AVERAGE"):
+    profile = USER_PROFILES.get(profile_key, USER_PROFILES["AVERAGE"])
+    profile_info = f"PERSONA: {profile['name']}\nTECH LEVEL: {profile['tech_level']}\nDESCRIPTION: {profile['description']}\nBEHAVIOR: {profile['behavior']}"
+    
     user_request = (
+        f"YOU ARE TESTING AS THE FOLLOWING USER PROFILE:\n{profile_info}\n\n"
         "You are a MOBILE SIGN-UP TESTING AGENT using a RATING-FIRST strategy.\n"
         f"TARGET URL: {DEFAULT_TARGET_URL}\n\n"
         "MISSION:\n"
@@ -647,13 +741,19 @@ def run_agent():
         "   - CLICK the Australia result, then IMMEDIATELY look for and CLICK the 'Next' button to proceed.\n"
         "10. VISION FALLBACK: ONLY use `perceive_screen()` if `identify_website()` fails to find a required element or for visual UI/UX rating.\n"
         "   - The tool will output 'ABSOLUTE PIXEL CONVERSION' results.\n"
-        "   - Use these exact (x, y) coordinates directly with `click_at_position(x, y)` to interact with the visual element.\n\n"
+        "   - Use these exact (x, y) coordinates directly with `click_at_position(x, y)` to interact with the visual element.\n"
+        "11. FATAL ERRORS: If `identify_website()` or `perceive_screen()` detects a fatal error (e.g., 500, 504), IMMEDIATELY stop navigation and start writing the assessment report. Document the error as a critical defect.\n\n"
         "REPORT TEMPLATE:\n"
-        + REPORT_TEMPLATE_MD.replace("{url}", DEFAULT_TARGET_URL).replace("{date}", datetime.now().strftime("%Y-%m-%d")) +
+        + REPORT_TEMPLATE_MD.replace("{url}", DEFAULT_TARGET_URL)
+                            .replace("{date}", datetime.now().strftime("%Y-%m-%d"))
+                            .replace("{profile_name}", profile['name'])
+                            .replace("{profile_level}", profile['tech_level'])
+                            .replace("{profile_desc}", profile['description']) +
         "\n\nRULES:\n"
         "- Perform actions ONE BY ONE.\n"
         "- UNLIMITED steps allowed.\n"
         "- PROCEED until completion or an INSURMOUNTABLE roadblock.\n"
+        f"- ALWAYS REMEMBER YOUR PERSONA: {profile['name']} ({profile['tech_level']}). Your analysis and language in the report should reflect this.\n"
     )
 
     print("Agent starting task...")
@@ -667,5 +767,11 @@ def run_agent():
             BRIDGE.shutdown()
 
 if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description="Run UI Rater with different user profiles.")
+    parser.add_argument("--profile", type=str, choices=list(USER_PROFILES.keys()), default="AVERAGE", help="User profile to simulate.")
+    args = parser.parse_args()
+    
+    print(f"Starting agent with profile: {args.profile}")
     BRIDGE = PlaywrightBridge()
-    run_agent()
+    run_agent(profile_key=args.profile)
