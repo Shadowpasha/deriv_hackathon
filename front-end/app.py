@@ -26,27 +26,51 @@ app.jinja_env.globals.update(min=min, max=max)
 # Simple file-based history storage
 PARENT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HISTORY_FILE = os.path.join(PARENT_DIR, 'test_history.json')
+RUNS_DIR = os.path.join(PARENT_DIR, 'runs')
 
 def load_history():
-    """Load test history from file"""
-    if os.path.exists(HISTORY_FILE):
-        try:
-            with open(HISTORY_FILE, 'r') as f:
-                return json.load(f)
-        except:
-            return []
-    return []
+    """Load test history directly from runs directory"""
+    history = []
+    if not os.path.exists(RUNS_DIR):
+        return []
+        
+    try:
+        # List all run directories
+        run_dirs = [d for d in os.listdir(RUNS_DIR) if os.path.isdir(os.path.join(RUNS_DIR, d))]
+        
+        for run_id in run_dirs:
+            results_path = os.path.join(RUNS_DIR, run_id, "results.json")
+            if os.path.exists(results_path):
+                try:
+                    with open(results_path, 'r') as f:
+                        data = json.load(f)
+                        
+                    # Extract summary data for the list
+                    summary = data.get('summary', {})
+                    report_info = data.get('report_info', {})
+                    
+                    history.append({
+                        'run_id': run_id,
+                        'url': report_info.get('url', 'Unknown'),
+                        'date': report_info.get('test_date', 'Unknown'),
+                        'score': summary.get('overall_score', 0),
+                        'device': report_info.get('environment', 'Unknown'),
+                        'passed_tests': summary.get('passed_tests', 0),
+                        'total_tests': summary.get('total_tests', 0)
+                    })
+                except:
+                    continue
+        
+        # Sort by run_id (timestamp) descending
+        history.sort(key=lambda x: x['run_id'], reverse=True)
+        return history
+    except Exception as e:
+        print(f"Error loading history: {e}")
+        return []
 
 def save_history(history_entry):
-    """Save a new test to history"""
-    history = load_history()
-    history.insert(0, history_entry)
-    history = history[:10]  # Keep only last 10 tests
-    try:
-        with open(HISTORY_FILE, 'w') as f:
-            json.dump(history, f)
-    except:
-        pass
+    """Save is now implicit via file system, but we keep this for compatibility or logging"""
+    pass
 
 @app.route('/')
 def index():
@@ -119,14 +143,35 @@ def results():
         session['ui_checks'] = ui_checks
         session['custom_ui'] = [req for req in custom_ui_requirements if req.strip()]
     
+    # Collect requirements for agent
+    ux_reqs = []
+    for flow in session.get('ux_flows', []):
+        if flow == 'signup': ux_reqs.append("Sign-up flow completion")
+    for custom in session.get('custom_flows', []):
+        ux_reqs.append(f"Custom Flow: {custom['name']} ({custom['description']})")
+        
+    ui_reqs = []
+    ui_mapping = {
+        'color': 'Color usage matches design tokens',
+        'typography': 'Typography consistency (fonts, sizes, weights)',
+        'spacing': 'Spacing & alignment precision',
+        'icons': 'Icons & imagery style matching',
+        'branding': 'Branding and logo application'
+    }
+    for check in session.get('ui_checks', []):
+        if check in ui_mapping: ui_reqs.append(ui_mapping[check])
+    for custom in session.get('custom_ui', []):
+        ui_reqs.append(f"Custom Requirement: {custom}")
+
     browser = session.get('browser', 'Chrome')
     resolution = session.get('resolution', '390x844')
-    
+
     # Generate comprehensive test results
-    results_data = generate_test_results(url, test_date, device, browser, resolution, tester_level, language)
+    results_data = generate_test_results(url, test_date, device, browser, resolution, tester_level, language, ux_requirements=ux_reqs, ui_requirements=ui_reqs)
     
     # Save to history
     history_entry = {
+        'run_id': results_data.get('run_id'),
         'url': url,
         'date': test_date,
         'score': results_data['overall_score'],
@@ -138,7 +183,28 @@ def results():
     
     return render_template('page3.html', results=results_data)
 
-def generate_test_results(url, test_date, device, browser, resolution, tester_level, language):
+@app.route('/history/<run_id>')
+def view_history(run_id):
+    """View details of a past run"""
+    run_dir = os.path.join(RUNS_DIR, run_id)
+    results_path = os.path.join(run_dir, "results.json")
+    
+    if not os.path.exists(results_path):
+        return "Run not found", 404
+        
+    try:
+        with open(results_path, 'r') as f:
+            agent_data = json.load(f)
+        
+        # Process results using shared logic
+        results_data = process_agent_results(agent_data)
+        results_data['run_id'] = run_id
+        
+        return render_template('page3.html', results=results_data)
+    except Exception as e:
+        return f"Error loading run: {e}", 500
+
+def generate_test_results(url, test_date, device, browser, resolution, tester_level, language, ux_requirements=None, ui_requirements=None):
     # Try to call agent microservice via HTTP
     profile_mapping = {
         'VERY_INEXPERIENCED': 'VERY_INEXPERIENCED',
@@ -197,7 +263,7 @@ def generate_test_results(url, test_date, device, browser, resolution, tester_le
             agent_module.BRIDGE = PlaywrightBridge(target_url=url, device_name=device, browser_type=browser, resolution=resolution, record_video_dir=run_dir)
             
             # Run agent in current thread (blocking)
-            run_agent(agent_profile, target_url=url)
+            run_agent(agent_profile, target_url=url, language=language, ux_requirements=ux_requirements, ui_requirements=ui_requirements, device_name=device, browser_type=browser, resolution=resolution)
             
             # Cleanup
             if agent_module.BRIDGE:
@@ -224,41 +290,8 @@ def generate_test_results(url, test_date, device, browser, resolution, tester_le
                     agent_data = json.load(f)
                 
                 # Process results
-                summary = agent_data.get('summary', {})
-                overall_assessment = agent_data.get('overall_assessment', {})
-                
-                level_mapping = {
-                    'VERY_INEXPERIENCED': 'Retired Librarian (Very Low Tech)',
-                    'AVERAGE': 'Retail Manager (Average Tech)',
-                    'TECH_SAVVY': 'Software Engineer (High Tech)'
-                }
-                
-                data = {
-                    'url': url,
-                    'test_date': test_date,
-                    'device': device,
-                    'browser': browser,
-                    'resolution': agent_data.get('report_info', {}).get('resolution', resolution),
-                    'tester_level': level_mapping.get(tester_level, tester_level),
-                    'language': language,
-                    'overall_score': summary.get('overall_score', 0),
-                    'grade': summary.get('grade', 'F'),
-                    'passed_tests': summary.get('passed_tests', 0),
-                    'failed_tests': summary.get('failed_tests', 0),
-                    'warning_tests': summary.get('warning_tests', 0),
-                    'total_tests': summary.get('total_tests', 0),
-                    'ux_flows': agent_data.get('ux_flows', []),
-                    'responsiveness': agent_data.get('responsiveness', []),
-                    'ui_consistency': agent_data.get('ui_consistency', []),
-                    'accessibility': agent_data.get('accessibility', []),
-                    'interactions': agent_data.get('interactions', []),
-                    'issues': agent_data.get('issues', []),
-                    'ui_quality': overall_assessment.get('ui_quality', 0),
-                    'ux_quality': overall_assessment.get('ux_quality', 0),
-                    'model_thoughts': overall_assessment.get('model_thoughts', ''),
-                    'recommendations': agent_data.get('recommendations', [])
-                }
-                
+                data = process_agent_results(agent_data)
+                data['run_id'] = timestamp
                 return data
                 
         except Exception as e:
@@ -447,8 +480,51 @@ def generate_test_results(url, test_date, device, browser, resolution, tester_le
         'interactions': interactions,
         'issues': issues,
         'ui_quality': ui_quality,
-        'ux_quality': ux_quality
+        'ux_quality': ux_quality,
+        'model_thoughts': "This is a fallback generated result because the agent was not available or failed.",
+        'recommendations': []
     }
+
+def process_agent_results(agent_data):
+    """Process raw agent JSON into dashboard format"""
+    summary = agent_data.get('summary', {})
+    overall_assessment = agent_data.get('overall_assessment', {})
+    report_info = agent_data.get('report_info', {})
+    
+    level_mapping = {
+        'VERY_INEXPERIENCED': 'Retired Librarian (Very Low Tech)',
+        'AVERAGE': 'Retail Manager (Average Tech)',
+        'TECH_SAVVY': 'Software Engineer (High Tech)'
+    }
+    
+    tester_level = report_info.get('tester_profile', 'Unknown')
+    
+    data = {
+        'url': report_info.get('url', 'Unknown'),
+        'test_date': report_info.get('test_date', 'Unknown'),
+        'device': report_info.get('environment', 'Unknown'),
+        'browser': report_info.get('browser', 'Unknown'),
+        'resolution': report_info.get('resolution', 'Unknown'),
+        'tester_level': level_mapping.get(tester_level, tester_level),
+        'language': report_info.get('language', 'Unknown'),
+        'overall_score': summary.get('overall_score', 0),
+        'grade': summary.get('grade', 'F'),
+        'passed_tests': summary.get('passed_tests', 0),
+        'failed_tests': summary.get('failed_tests', 0),
+        'warning_tests': summary.get('warning_tests', 0),
+        'total_tests': summary.get('total_tests', 0),
+        'ux_flows': agent_data.get('ux_flows', []),
+        'responsiveness': agent_data.get('responsiveness', []),
+        'ui_consistency': agent_data.get('ui_consistency', []),
+        'accessibility': agent_data.get('accessibility', []),
+        'interactions': agent_data.get('interactions', []),
+        'issues': agent_data.get('issues', []),
+        'ui_quality': overall_assessment.get('ui_quality', 0),
+        'ux_quality': overall_assessment.get('ux_quality', 0),
+        'model_thoughts': overall_assessment.get('model_thoughts', ''),
+        'recommendations': agent_data.get('recommendations', [])
+    }
+    return data
 
 def get_grade(score):
     """Get letter grade from score"""
@@ -471,6 +547,18 @@ def view_pdf():
             if os.path.exists(pdf_path):
                 from flask import send_file
                 return send_file(pdf_path, mimetype='application/pdf')
+    
+    return "PDF report not found", 404
+
+@app.route('/view-pdf/<run_id>')
+def view_pdf_with_id(run_id):
+    """Serve PDF report for specific run"""
+    run_dir = os.path.join(RUNS_DIR, run_id)
+    pdf_path = os.path.join(run_dir, "report.pdf")
+    
+    if os.path.exists(pdf_path):
+        from flask import send_file
+        return send_file(pdf_path, mimetype='application/pdf')
     
     return "PDF report not found", 404
 
@@ -498,6 +586,26 @@ def get_recording():
                 from flask import send_file
                 return send_file(recording_path, mimetype='video/webm')
     
+    return "Recording not found", 404
+
+@app.route('/get-recording/<run_id>')
+def get_recording_with_id(run_id):
+    """Serve recording for specific run"""
+    run_dir = os.path.join(RUNS_DIR, run_id)
+    
+    # Check for standard recording.webm first
+    std_path = os.path.join(run_dir, "recording.webm")
+    if os.path.exists(std_path):
+        from flask import send_file
+        return send_file(std_path, mimetype='video/webm')
+    
+    # Fallback
+    if os.path.exists(run_dir):
+        recordings = [f for f in os.listdir(run_dir) if f.endswith('.webm')]
+        if recordings:
+            recording = sorted(recordings)[-1]
+            return send_file(os.path.join(run_dir, recording), mimetype='video/webm')
+            
     return "Recording not found", 404
 
 @app.route('/reset')

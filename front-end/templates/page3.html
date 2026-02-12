@@ -384,7 +384,9 @@
                 style="position: relative; padding-top: 56.25%; background: #000; border-radius: 12px; overflow: hidden;">
                 <video id="agentRecording" controls
                     style="position: absolute; top: 0; left: 0; width: 100%; height: 100%;">
-                    <source src="{{ url_for('get_recording') }}" type="video/webm">
+                    <source
+                        src="{{ url_for('get_recording_with_id', run_id=results.run_id) if results.run_id else url_for('get_recording') }}"
+                        type="video/webm">
                     Your browser does not support the video tag.
                 </video>
             </div>
@@ -512,34 +514,7 @@
                 {% endfor %}
             </div>
 
-            <!-- Test Scope Coverage -->
-            <div class="dashboard-card">
-                <div class="card-header">
-                    <h3 class="card-title">
-                        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor"
-                            stroke-width="2">
-                            <path
-                                d="M9 12L11 14L15 10M19 10C19 14.9706 14.9706 19 10 19C5.02944 19 1 14.9706 1 10C1 5.02944 5.02944 1 10 1C14.9706 1 19 5.02944 19 10Z" />
-                        </svg>
-                        Test Scope
-                    </h3>
-                    <span class="card-badge">{{ results.test_scope|length }} Areas</span>
-                </div>
 
-                {% for scope in results.test_scope %}
-                <div class="checklist-item">
-                    <div class="checkbox-icon {% if scope.checked %}checked{% else %}unchecked{% endif %}">
-                        {% if scope.checked %}
-                        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor"
-                            stroke-width="2.5">
-                            <path d="M3 7L6 10L11 4" />
-                        </svg>
-                        {% endif %}
-                    </div>
-                    <span class="checklist-text">{{ scope.name }}</span>
-                </div>
-                {% endfor %}
-            </div>
 
             <!-- UI Consistency Checklist -->
             <div class="dashboard-card">
@@ -692,6 +667,41 @@
                 {% endif %}
             </div>
 
+            <!-- Suggestions / Recommendations -->
+            <div class="dashboard-card">
+                <div class="card-header">
+                    <h3 class="card-title">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                            stroke-width="2">
+                            <path
+                                d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z" />
+                        </svg>
+                        Suggestions
+                    </h3>
+                    <span class="card-badge info">{{ results.recommendations|length }} Items</span>
+                </div>
+
+                {% if results.recommendations %}
+                <ul style="list-style: none; padding: 0;">
+                    {% for rec in results.recommendations %}
+                    <li style="padding: 12px; border-bottom: 1px solid var(--border-light); display: flex; gap: 10px;">
+                        <span style="color: var(--primary-orange); font-weight: bold;">•</span>
+                        <div>
+                            <span
+                                style="font-weight: 600; font-size: 14px; color: var(--text-dark); display: block; margin-bottom: 4px;">{{
+                                rec.id }}</span>
+                            <span style="color: var(--text-medium); font-size: 14px;">{{ rec.description }}</span>
+                        </div>
+                    </li>
+                    {% endfor %}
+                </ul>
+                {% else %}
+                <div style="text-align: center; padding: 20px; color: var(--text-medium);">
+                    <p>No specific suggestions generated.</p>
+                </div>
+                {% endif %}
+            </div>
+
             <!-- Overall Assessment & AI Insights -->
             <div class="dashboard-card full-width">
                 <div class="card-header">
@@ -764,7 +774,8 @@
                 </svg>
                 New Test
             </a>
-            <a href="{{ url_for('view_pdf') }}" class="btn btn-primary" target="_blank">
+            <a href="{{ url_for('view_pdf_with_id', run_id=results.run_id) if results.run_id else url_for('view_pdf') }}"
+                class="btn btn-primary" target="_blank">
                 View PDF Report
                 <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.5">
                     <path d="M10 3V17M10 3L6 7M10 3L14 7" />
