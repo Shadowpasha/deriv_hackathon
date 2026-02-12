@@ -231,32 +231,43 @@
             <h2 class="history-title">Recent Tests</h2>
             <div class="history-list">
                 {% for test in history[:5] %}
-                <div class="history-item">
-                    <div class="history-score">
-                        <svg width="60" height="60" viewBox="0 0 60 60">
-                            <circle cx="30" cy="30" r="26" fill="none" stroke="#fef3c7" stroke-width="4" />
-                            <circle cx="30" cy="30" r="26" fill="none"
-                                stroke="{% if test.score >= 85 %}#10b981{% elif test.score >= 70 %}#f59e0b{% else %}#ef4444{% endif %}"
-                                stroke-width="4" stroke-dasharray="{{ (test.score / 100) * 163.36 }} 163.36"
-                                stroke-linecap="round" />
-                        </svg>
-                        <div class="score-number">{{ test.score }}</div>
-                    </div>
-                    <div class="history-details">
-                        <div class="history-url">{{ test.url }}</div>
-                        <div class="history-meta">
-                            <span>{{ test.date }}</span>
-                            <span>•</span>
-                            <span>{{ test.device }}</span>
-                            <span>•</span>
-                            <span>{{ test.passed_tests }}/{{ test.total_tests }} passed</span>
+                {% if test.run_id %}
+                <a href="{{ url_for('view_history', run_id=test.run_id) }}" class="history-item"
+                    style="text-decoration: none; color: inherit; display: flex; cursor: pointer; transition: transform 0.2s, box-shadow 0.2s;">
+                    {% else %}
+                    <div class="history-item">
+                        {% endif %}
+
+                        <div class="history-score">
+                            <svg width="60" height="60" viewBox="0 0 60 60">
+                                <circle cx="30" cy="30" r="26" fill="none" stroke="#fef3c7" stroke-width="4" />
+                                <circle cx="30" cy="30" r="26" fill="none"
+                                    stroke="{% if test.score >= 85 %}#10b981{% elif test.score >= 70 %}#f59e0b{% else %}#ef4444{% endif %}"
+                                    stroke-width="4" stroke-dasharray="{{ (test.score / 100) * 163.36 }} 163.36"
+                                    stroke-linecap="round" />
+                            </svg>
+                            <div class="score-number">{{ test.score }}</div>
                         </div>
-                    </div>
-                </div>
-                {% endfor %}
+                        <div class="history-details">
+                            <div class="history-url">{{ test.url }}</div>
+                            <div class="history-meta">
+                                <span>{{ test.date }}</span>
+                                <span>•</span>
+                                <span>{{ test.device }}</span>
+                                <span>•</span>
+                                <span>{{ test.passed_tests }}/{{ test.total_tests }} passed</span>
+                            </div>
+                        </div>
+
+                        {% if test.run_id %}
+                </a>
+                {% else %}
             </div>
+            {% endif %}
+            {% endfor %}
         </div>
-        {% endif %}
+    </div>
+    {% endif %}
     </div>
 
     <script src="{{ url_for('static', filename='js/page1.js') }}"></script>

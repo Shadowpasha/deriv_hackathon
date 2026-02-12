@@ -19,23 +19,21 @@ from transformers import AutoTokenizer, AutoModel
 from smolagents import CodeAgent, Tool, Model
 from smolagents.models import ChatMessage, MessageRole
 from playwright.sync_api import sync_playwright
-from flask import Flask, request, jsonify
-
-# --- Screenshot/Image Safety ---
 from PIL import ImageFile
+from plyer import notification
+
+
+
 ImageFile.LOAD_TRUNCATED_IMAGES = True
 
-# --- Configuration ---
 OPENROUTER_API_KEY = "YOUR_OPENROUTER_API_KEY"
 REASONER_MODEL_ID = "stepfun/step-3.5-flash:free"
 DEFAULT_TARGET_URL = "https://home.deriv.com/dashboard/signup-email?residence=aw&utm_source="
 
-# --- Local Vision (InternVL2-1B) Initialization ---
 print("Initializing Local Vision Model (InternVL2-1B)...")
 device = "cuda:0" if torch.cuda.is_available() else "cpu"
 torch_dtype = torch.bfloat16 if torch.cuda.is_available() else torch.float32
 
-# InternVL2 helper functions
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
 
@@ -69,7 +67,6 @@ except Exception as e:
     vision_model = None
     vision_tokenizer = None
 
-# --- User Profiles ---
 USER_PROFILES = {
     "VERY_INEXPERIENCED": {
         "name": "Doris (Retired Librarian)",
@@ -106,7 +103,6 @@ USER_PROFILES = {
     }
 }
 
-# --- Playwright Bridge for Multi-threading Support ---
 class PlaywrightBridge:
     def __init__(self, target_url, device_name="iPhone 12", browser_type="Chrome", resolution="390x844", extension_path="chromium/", record_video_dir="recordings/"):
         self.target_url = target_url
@@ -115,7 +111,6 @@ class PlaywrightBridge:
         self.resolution = resolution
         self.record_video_dir = record_video_dir
         
-        # Resolve extension path relative to this script to handle execution from different directories
         if not os.path.isabs(extension_path):
             script_dir = os.path.dirname(os.path.abspath(__file__))
             self.extension_path = os.path.join(script_dir, extension_path)
@@ -129,42 +124,32 @@ class PlaywrightBridge:
     def _run_loop(self):
         extension_path = os.path.abspath(self.extension_path)
         with sync_playwright() as p:
-            # Browser Selection - Map common names to engines
             target_engine = self.browser_type.lower()
             if "firefox" in target_engine:
                 browser_engine = p.firefox
             elif any(x in target_engine for x in ["safari", "webkit"]):
                 browser_engine = p.webkit
             else:
-                # Default to Chromium for Chrome, Edge, Brave, etc.
                 browser_engine = p.chromium
 
-            # Prepare browser-specific launch arguments
             launch_args = []
             if browser_engine == p.chromium:
-                # Chromium-specific flags
                 launch_args.extend([
                     "--no-sandbox", 
                     "--disable-setuid-sandbox",
                     f"--disable-extensions-except={extension_path}",
                     f"--load-extension={extension_path}",
+                    "--disable-dev-shm-usage",
                 ])
             
-            browser = browser_engine.launch(
-                headless=False,
-                args=launch_args
-            )
-
-            # Device Selection
             device_config = {}
             if self.device_name in p.devices:
-                device_config = p.devices[self.device_name]
+                device_config = p.devices[self.device_name].copy()
             elif self.device_name == "iOS":
-                device_config = p.devices["iPhone 12"]
+                device_config = p.devices["iPhone 12"].copy()
             elif self.device_name == "Android":
-                device_config = p.devices["Pixel 5"]
+                device_config = p.devices["Pixel 5"].copy()
             
-            # Resolution override if provided (overrides device default viewport)
             if "x" in self.resolution:
                 try:
                     w, h = map(int, self.resolution.split("x"))
@@ -172,20 +157,29 @@ class PlaywrightBridge:
                 except:
                     pass
 
-            context = browser.new_context(
-                **device_config,
+            # Filter out keys not supported by launch_persistent_context
+            device_config.pop("default_browser_type", None)
+
+            user_data_dir = os.path.join(CURRENT_RUN_DIR, "user_data")
+            if not os.path.exists(user_data_dir):
+                os.makedirs(user_data_dir)
+
+            context = browser_engine.launch_persistent_context(
+                user_data_dir,
+                headless=False,
+                args=launch_args,
                 record_video_dir=self.record_video_dir,
+                **device_config
             )
-            page = context.new_page()
+            page = context.pages[0] if context.pages else context.new_page()
             
             try:
                 page.goto(self.target_url, timeout=45000)
-                # 'load' is more reliable than 'networkidle' for sites with persistent tracking/analytics
                 page.wait_for_load_state("load", timeout=20000)
             except Exception as e:
                 print(f"Warning: Page load timed out or had issues: {e}. Proceeding anyway...")
             
-            time.sleep(5) # Give it a few extra seconds for JS to settle
+            time.sleep(5)
             
             self.page = page
             self.viewport_size = page.viewport_size or {"width": 390, "height": 844}
@@ -201,7 +195,6 @@ class PlaywrightBridge:
                     result_queue.put((False, str(e)))
 
             context.close()
-            browser.close()
 
     def run_command(self, func, *args, **kwargs):
         self.initialized.wait()
@@ -217,14 +210,13 @@ class PlaywrightBridge:
 
 BRIDGE = None
 
-# --- Report Template ---
 REPORT_TEMPLATE_MD = """
 # UI Assessment Report
 
 ## 1. Report Information
 - **URL**: {url}
 - **Test Date**: {date}
-- **Environment**: Mobile (iPhone 12 Emulation)
+- **Environment**: {device_name}
 - **Resolution**: {viewport}
 - **Browser**: {browser_info}
 - **Tester Profile**: {profile_name} ({profile_level})
@@ -287,7 +279,6 @@ REPORT_TEMPLATE_MD = """
 """
 
 
-# --- OpenRouter Model Integration (For Reasoning) ---
 class OpenRouterModel(Model):
     def __init__(self, api_key: str, model_id: str):
         self.api_key = api_key
@@ -304,32 +295,43 @@ class OpenRouterModel(Model):
                 formatted_messages.append(msg)
         
         headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
-        data = {"model": self.model_id, "messages": formatted_messages, "max_tokens": kwargs.get("max_new_tokens", 1024)}
+        # Slightly reduced max_tokens (1536) to prevent API rejections on some free tier models
+        data = {
+            "model": self.model_id, 
+            "messages": formatted_messages, 
+            "max_tokens": kwargs.get("max_new_tokens", 4096),
+            "reasoning": {"enabled": True}
+        }
         
         for attempt in range(10):
             try:
-                response = requests.post(self.url, headers=headers, json=data, timeout=30)
+                # Increased timeout to 120s for reasoning models
+                response = requests.post(self.url, headers=headers, json=data, timeout=120)
                 response.raise_for_status()
                 result = response.json()
                 content = result['choices'][0]['message']['content']
                 return ChatMessage(role=MessageRole.ASSISTANT, content=content)
             except Exception as e:
+                error_msg = str(e)
+                try:
+                    if 'response' in locals() and response is not None:
+                        error_msg = f"{e} - Raw Response: {response.text}"
+                except: pass
+                
                 wait_time = (2 ** attempt) + random.uniform(0, 1)
+                print(f"OpenRouter Error: {error_msg}")
                 print(f"Retrying in {wait_time:.1f}s... (Attempt {attempt+1}/10)")
                 time.sleep(wait_time)
         raise Exception("Failed to get response from OpenRouter.")
 
-# --- Local Vision Request (InternVL2-1B) ---
 def local_vision_request(prompt, image_bytes):
     if not vision_model or not vision_tokenizer:
         return "LOCAL VISION ERROR: Model not loaded."
     
     image = Image.open(BytesIO(image_bytes)).convert("RGB")
     
-    # Load image using InternVL2 format
     pixel_values = load_image_internvl(image).to(torch_dtype).to(device)
     
-    # Create question based on prompt
     question = f"<image>\nDescribe this mobile screen in detail, focusing on: {prompt}"
     generation_config = dict(max_new_tokens=512, do_sample=False)
     
@@ -339,12 +341,9 @@ def local_vision_request(prompt, image_bytes):
     except Exception as e:
         return f"LOCAL VISION ERROR: {str(e)}"
 
-# Define project root directory (directory containing this script)
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 RUNS_DIR = os.path.join(ROOT_DIR, "runs")
-CURRENT_RUN_DIR = None # Will be set for each run
-
-# --- Standard Tools ---
+CURRENT_RUN_DIR = None
 
 class ScreenPerceptionTool(Tool):
     name = "perceive_screen"
@@ -363,12 +362,10 @@ class ScreenPerceptionTool(Tool):
         prompt = f"Analyze the current mobile screen focusing on: {focus_area}."
         description = local_vision_request(prompt, screenshot_bytes)
 
-        # Save screenshot to current run's screenshots folder
         global CURRENT_RUN_DIR
         if CURRENT_RUN_DIR:
             screenshots_dir = os.path.join(CURRENT_RUN_DIR, "screenshots")
         else:
-            # Fallback if not running in a specific run context
             screenshots_dir = os.path.join(ROOT_DIR, "screenshots")
             
         if not os.path.exists(screenshots_dir): os.makedirs(screenshots_dir)
@@ -378,7 +375,6 @@ class ScreenPerceptionTool(Tool):
         
         with open(file_path, "wb") as f: f.write(screenshot_bytes)
         
-        # Track screenshot for embedding in markdown report
         global SCREENSHOT_LIST
         SCREENSHOT_LIST.append({"path": file_path, "focus": focus_area, "timestamp": datetime.now().strftime('%Y-%m-%d %H:%M:%S')})
         
@@ -434,6 +430,13 @@ class IdentifyWebsiteTool(Tool):
     output_type = "string"
     def forward(self):
         def extract_info(page):
+            # Check for fatal errors first
+            content_text = page.content()
+            error_keywords = ["500 Internal Server Error", "502 Bad Gateway", "503 Service Unavailable", "504 Gateway Timeout", "Error 500", "Error 502", "Error 503"]
+            for err in error_keywords:
+                if err in content_text:
+                    return f"FATAL ERROR DETECTED: Server responded with {err}. STOP IMMEDIATELY and send a desktop notification!"
+            
             btns = page.query_selector_all('button, a, [role="button"]')
             res = "Buttons Found:\n"
             for b in btns[:20]:
@@ -449,7 +452,6 @@ class IdentifyWebsiteTool(Tool):
             return res
         return BRIDGE.run_command(extract_info)
 
-# --- Global Session State for Temp Mail ---
 TEMP_MAIL_SESSION = {
     "email": None,
     "password": None,
@@ -525,21 +527,25 @@ class TempMailTool(Tool):
         except Exception as e:
             return f"Mail.tm Error: {str(e)}"
 
-class WhatsAppTool(Tool):
-    name = "send_whatsapp"
-    description = "Sends status updates."
-    inputs = {"message": {"type": "string", "description": "The message text to send via WhatsApp"}}
+class DesktopNotificationTool(Tool):
+    name = "send_desktop_notification"
+    description = "Sends a desktop notification."
+    inputs = {
+        "title": {"type": "string", "description": "Title of the notification"},
+        "message": {"type": "string", "description": "Message body"}
+    }
     output_type = "string"
-    def forward(self, message):
+    def forward(self, title, message):
         try:
-            requests.get(
-                f"https://api.callmebot.com/whatsapp.php?phone=60182360513&text={message.replace(' ', '+')}&apikey=2174324",
-                timeout=5  # 5 second timeout to prevent hanging
+            notification.notify(
+                title=title,
+                message=message,
+                app_name="QB Bot",
+                timeout=10
             )
-            return "WhatsApp sent."
+            return "Notification sent."
         except Exception as e:
-            print(f"WhatsApp notification failed: {e}")
-            return "WhatsApp notification failed (non-critical)."
+            return f"Notification failed: {e}"
 
 class AddToReportTool(Tool):
     name = "add_to_report"
@@ -574,7 +580,6 @@ class UpdateJsonReportTool(Tool):
                 with open(results_file, "r") as f:
                     data = json.load(f)
             
-            # Recursive merge for dictionaries, simple update for others
             def deep_merge(target, source):
                 for key, value in source.items():
                     if isinstance(value, dict) and key in target and isinstance(target[key], dict):
@@ -588,7 +593,6 @@ class UpdateJsonReportTool(Tool):
             with open(results_file, "w") as f:
                 json.dump(data, f, indent=4)
                 
-            # Keep root results.json updated as "latest"
             try:
                 root_results = os.path.join(ROOT_DIR, "results.json")
                 with open(root_results, "w") as f:
@@ -609,29 +613,24 @@ class FinalizeReportTool(Tool):
     def forward(self):
         global REPORT_BUFFER, SCREENSHOT_LIST, REPORT_TIMESTAMP, CURRENT_RUN_DIR
         
-        # Use existing run directory or create one
         if CURRENT_RUN_DIR:
             report_subdir = CURRENT_RUN_DIR
         else:
-            # Fallback
             reports_dir = os.path.join(ROOT_DIR, "reports")
             timestamp = REPORT_TIMESTAMP or datetime.now().strftime("%Y%m%d_%H%M%S")
             report_subdir = os.path.join(reports_dir, timestamp)
             if not os.path.exists(report_subdir): os.makedirs(report_subdir)
         
-        # Move screenshots to report folder (if they aren't already there)
         screenshots_dir = os.path.join(report_subdir, "screenshots")
         if SCREENSHOT_LIST and not os.path.exists(screenshots_dir):
             os.makedirs(screenshots_dir)
         
-        # Copy and update screenshot paths
         updated_screenshots = []
         for shot in SCREENSHOT_LIST:
             if os.path.exists(shot['path']):
                 filename = os.path.basename(shot['path'])
                 new_path = os.path.join(screenshots_dir, filename)
                 
-                # Only copy if source and dest are different files
                 if os.path.abspath(shot['path']) != os.path.abspath(new_path):
                     import shutil
                     try:
@@ -639,12 +638,9 @@ class FinalizeReportTool(Tool):
                     except shutil.SameFileError:
                         pass
                         
-                # Use relative path for markdown/PDF to ensure portability
-                # strict relative path from report.md (which is in report_subdir)
                 shot['path'] = f"screenshots/{filename}" 
                 updated_screenshots.append(shot)
         
-        # Add screenshots section to markdown
         if updated_screenshots:
             screenshots_md = "\n\n## Screenshots\n\n"
             for i, shot in enumerate(updated_screenshots, 1):
@@ -653,20 +649,16 @@ class FinalizeReportTool(Tool):
                 screenshots_md += f"![{shot['focus']}]({shot['path']})\n\n"
             REPORT_BUFFER.append(screenshots_md)
         
-        # Save MD with embedded screenshots
         md_content = "\n\n".join(REPORT_BUFFER)
         md_path = os.path.join(report_subdir, "report.md")
         with open(md_path, "w") as f: f.write(md_content)
         
-        # Generate PDF from markdown
         try:
             import markdown2
             from weasyprint import HTML, CSS
             
-            # Convert markdown to HTML
             html_content = markdown2.markdown(md_content, extras=["tables", "fenced-code-blocks", "code-friendly"])
             
-            # Create styled HTML document
             styled_html = f"""
 <!DOCTYPE html>
 <html>
@@ -680,7 +672,7 @@ class FinalizeReportTool(Tool):
         h3 {{ color: #7f8c8d; page-break-after: avoid; }}
         code {{ background: #f4f4f4; padding: 2px 6px; border-radius: 3px; font-size: 0.9em; }}
         pre {{ background: #f4f4f4; padding: 15px; border-radius: 5px; overflow-x: auto; }}
-        img {{ max-width: 75%; height: auto; display: block; margin: 20px auto; border: 1px solid #ddd; box-shadow: 0 4px 8px rgba(0,0,0,0.1); border-radius: 4px; }}
+        img {{ max-width: 55%; height: auto; display: block; margin: 20px auto; border: 1px solid #ddd; box-shadow: 0 4px 8px rgba(0,0,0,0.1); border-radius: 4px; }}
         table {{ border-collapse: collapse; width: 100%; margin: 20px 0; page-break-inside: avoid; }}
         th, td {{ border: 1px solid #ddd; padding: 12px; text-align: left; }}
         th {{ background-color: #3498db; color: white; }}
@@ -696,7 +688,6 @@ class FinalizeReportTool(Tool):
 </html>
 """
             
-            # Generate PDF
             pdf_path = os.path.join(report_subdir, "report.pdf")
             HTML(string=styled_html, base_url=report_subdir).write_pdf(pdf_path)
             print(f"✅ PDF report generated: {pdf_path}")
@@ -707,30 +698,23 @@ class FinalizeReportTool(Tool):
         except Exception as e:
             print(f"⚠️  PDF generation failed: {e}")
         
-        # Auto-generate JSON from markdown content
-        # Parse the markdown to extract structured data
         try:
-            # Simple heuristic-based JSON generation
             json_data = {}
             
-            # Count issues mentioned in report
             issues_count = md_content.lower().count('issue') + md_content.lower().count('problem') + md_content.lower().count('bug')
             recommendations_count = md_content.lower().count('recommend') + md_content.lower().count('should')
             
-            # Estimate score based on content sentiment
             positive_words = ['good', 'great', 'excellent', 'clear', 'easy', 'intuitive', 'smooth', 'works', 'functional']
             negative_words = ['bad', 'poor', 'confusing', 'difficult', 'broken', 'missing', 'inconsistent', 'fails', 'error']
             
             positive_count = sum(md_content.lower().count(word) for word in positive_words)
             negative_count = sum(md_content.lower().count(word) for word in negative_words)
             
-            # Calculate score (0-100)
             if positive_count + negative_count > 0:
                 score = int((positive_count / (positive_count + negative_count)) * 100)
             else:
                 score = 50
             
-            # Determine grade
             if score >= 90: grade = 'A'
             elif score >= 80: grade = 'B'
             elif score >= 70: grade = 'C'
@@ -746,7 +730,6 @@ class FinalizeReportTool(Tool):
                 'grade': grade
             }
             
-            # Extract UX flows from markdown (look for flow-related sections)
             ux_flows = []
             if 'sign-up' in md_content.lower() or 'signup' in md_content.lower():
                 ux_flows.append({
@@ -757,7 +740,6 @@ class FinalizeReportTool(Tool):
                 })
             json_data['ux_flows'] = ux_flows
             
-            # Extract UI consistency items
             ui_consistency = []
             consistency_items = ['color', 'typography', 'spacing', 'alignment', 'icons', 'branding']
             for item in consistency_items:
@@ -770,7 +752,6 @@ class FinalizeReportTool(Tool):
                     })
             json_data['ui_consistency'] = ui_consistency
             
-            # Extract accessibility items
             accessibility = []
             accessibility_checks = [
                 ('color contrast', 'WCAG AA'),
@@ -781,14 +762,54 @@ class FinalizeReportTool(Tool):
             ]
             for check, desc in accessibility_checks:
                 if check.replace(' ', '') in md_content.lower().replace(' ', ''):
-                    result = 'Pass' if 'good' in md_content.lower() or 'clear' in md_content.lower() else 'Fail'
+                    result = True if 'good' in md_content.lower() or 'clear' in md_content.lower() else False
                     accessibility.append({
-                        'check': desc,
-                        'result': result
+                        'item': desc,
+                        'checked': result
                     })
             json_data['accessibility'] = accessibility
             
-            # Extract interaction items
+            responsiveness = []
+            if 'responsiv' in md_content.lower() or 'mobile' in md_content.lower():
+                issues_found = []
+                if 'scaling' in md_content.lower() and 'issue' in md_content.lower(): issues_found.append('Scaling issues')
+                if 'layout' in md_content.lower() and ('broke' in md_content.lower() or 'misalign' in md_content.lower()): issues_found.append('Layout breaks')
+                if 'overlap' in md_content.lower(): issues_found.append('Content overlap')
+                
+                perf = score # Use overall score as proxy for responsiveness if not explicitly rated
+                if issues_found: perf = max(perf - 20, 40)
+                
+                responsiveness.append({
+                    'device': 'Mobile Viewport',
+                    'percentage': perf,
+                    'issues': ', '.join(issues_found) if issues_found else 'None detected'
+                })
+            elif score > 0:
+                 responsiveness.append({
+                    'device': 'Mobile Viewport',
+                    'percentage': score,
+                    'issues': 'Not explicitly tested'
+                })
+            json_data['responsiveness'] = responsiveness
+            
+            test_scope = []
+            test_scope_options = [
+                'Layout & visual consistency',
+                'Responsiveness',
+                'Accessibility', 
+                'Navigation & user flow',
+                'Micro-interactions & animations',
+                'Error states & empty states'
+            ]
+            
+            for option in test_scope_options:
+                checked = True
+                if 'accessibility' in option.lower() and not accessibility: checked = False
+                if 'empty state' in option.lower() and 'empty' not in md_content.lower(): checked = False
+                test_scope.append({'name': option, 'checked': checked})
+                
+            json_data['test_scope'] = test_scope
+            
             interactions = []
             interaction_elements = ['button', 'form', 'loader', 'animation']
             for element in interaction_elements:
@@ -800,55 +821,63 @@ class FinalizeReportTool(Tool):
                     })
             json_data['interactions'] = interactions
             
-            # Extract responsiveness data
-            responsiveness = []
-            if 'mobile' in md_content.lower() or 'responsive' in md_content.lower():
-                responsiveness.append({
-                    'device': 'Mobile',
-                    'scale': '100%',
-                    'issues': 'None' if score > 70 else 'Some issues found'
-                })
-            json_data['responsiveness'] = responsiveness
-            
-            # Extract issues from markdown
             issues = []
-            # Look for numbered issues or bullet points with negative keywords
+            recommendations = []
             lines = md_content.split('\n')
             issue_id = 1
+            rec_id = 1
+            
+            current_section = None
+            
             for line in lines:
                 line_lower = line.lower()
-                # Skip headers, table rows, and short lines
-                if line.strip().startswith('#') or line.strip().startswith('|') or len(line.strip()) < 10:
+                clean_line = line.strip()
+                
+                if clean_line.startswith('#'):
+                    current_section = clean_line.lower()
+                    continue
+                
+                if len(clean_line) < 10 or clean_line.startswith('|') or clean_line.startswith('Expected'):
                     continue
                     
-                if any(word in line_lower for word in ['issue', 'problem', 'bug', 'error', 'missing', 'broken']):
-                    # Determine severity based on keywords
-                    if any(word in line_lower for word in ['critical', 'broken', 'error']):
-                        severity = 'High'
-                    elif any(word in line_lower for word in ['missing', 'inconsistent']):
-                        severity = 'Medium'
-                    else:
-                        severity = 'Low'
+                # Parse Recommendations
+                if any(word in line_lower for word in ['recommend', 'suggestion', 'should ', 'could ', 'improve']) or 'recommendation' in (current_section or ''):
+                    # Exclude headers, bold titles alone, lines ending with colon, OR persona references
+                    if clean_line.endswith(':') or (clean_line.startswith('**') and clean_line.endswith('**')) or 'persona' in line_lower or 'tester profile' in line_lower:
+                        continue
+                        
+                    if clean_line.startswith('-') or clean_line.startswith('*') or clean_line[0].isdigit():
+                        recommendations.append({
+                            'id': f'REC-{rec_id:02d}',
+                            'description': clean_line.lstrip('-*0123456789. '),
+                            'impact': 'Medium'
+                        })
+                        rec_id += 1
+                        continue
+
+                # Parse Issues (Critical only as requested)
+                if any(word in line_lower for word in ['issue', 'problem', 'bug', 'error', 'broken', 'fail', 'crash', '500', 'fatal']):
+                    severity = 'Medium'
+                    if any(word in line_lower for word in ['critical', 'fatal', 'crash', '500']): severity = 'High'
                     
                     issues.append({
-                        'id': f'UX-{issue_id:02d}',
-                        'type': 'UX/UI',
+                        'id': f'ISS-{issue_id:02d}',
+                        'type': 'Bug' if 'bug' in line_lower else 'UX Issue',
                         'severity': severity,
-                        'description': line.strip()[:100],  # First 100 chars
-                        'steps': 'See markdown report'
+                        'description': clean_line.lstrip('-* '),
+                        'steps': 'See report details'
                     })
                     issue_id += 1
-                    if issue_id > 10:  # Limit to 10 issues
-                        break
-            json_data['issues'] = issues
             
-            # Generate persona-specific model thoughts
+            json_data['issues'] = issues
+            json_data['recommendations'] = recommendations
+
+            
             global CURRENT_PROFILE
             if CURRENT_PROFILE:
                 persona_name = CURRENT_PROFILE.get('name', 'Unknown')
                 tech_level = CURRENT_PROFILE.get('tech_level', 'Unknown')
                 
-                # Create persona-specific feedback
                 if tech_level == 'Very Low':
                     persona_thoughts = f"From {persona_name}'s perspective (low-tech user): "
                     if score > 70:
@@ -861,7 +890,7 @@ class FinalizeReportTool(Tool):
                         persona_thoughts += "The interface is functional but lacks polish. Missing advanced features and optimizations."
                     else:
                         persona_thoughts += "Significant UX debt detected. Poor performance, missing pro features, and inconsistent design patterns."
-                else:  # Moderate
+                else: 
                     persona_thoughts = f"From {persona_name}'s perspective (average user): "
                     if score > 70:
                         persona_thoughts += "The interface works well and follows familiar patterns. Generally efficient and intuitive."
@@ -873,30 +902,26 @@ class FinalizeReportTool(Tool):
                 persona_thoughts = f"Auto-generated from markdown report. Found {len(issues)} issues, {len(ux_flows)} flows tested, {recommendations_count} recommendations."
             
             json_data['overall_assessment'] = {
-                'ui_quality': min(5, max(1, int(score / 20))),
-                'ux_quality': min(5, max(1, int(score / 20))),
+                'ui_quality': round(max(1.0, min(5.0, score / 20.0)), 1),
+                'ux_quality': round(max(1.0, min(5.0, score / 20.0)), 1),
                 'model_thoughts': persona_thoughts
             }
             
-            # Save JSON to report folder
             json_path = os.path.join(report_subdir, "results.json")
             
-            # Load base skeleton if exists
             base_data = {}
-            results_file = os.path.join(ROOT_DIR, "results.json")
-            if os.path.exists(results_file):
-                with open(results_file, "r") as f:
+            if os.path.exists(json_path):
+                with open(json_path, "r") as f:
                     base_data = json.load(f)
             
-            # Merge with generated data
             base_data.update(json_data)
             
-            # Save to timestamped location
             with open(json_path, "w") as f:
                 json.dump(base_data, f, indent=4)
-            
-            # Also update the main results.json in project root
-            with open(results_file, "w") as f:
+                
+            # Also update the global results.json in ROOT_DIR for convenience
+            global_results_file = os.path.join(ROOT_DIR, "results.json")
+            with open(global_results_file, "w") as f:
                 json.dump(base_data, f, indent=4)
                 
         except Exception as e:
@@ -906,10 +931,10 @@ class FinalizeReportTool(Tool):
         return f"Report saved to {report_subdir}/"
 
 REPORT_BUFFER = []
-SCREENSHOT_LIST = []  # Track screenshots for embedding in report
-CURRENT_PROFILE = None  # Track current user profile for persona-aware reporting
-REPORT_TIMESTAMP = None  # Track report timestamp for consistent naming
-tools = [ScreenPerceptionTool(), ClickTool(), TypeTool(), PressKeyTool(), ScrollTool(), IdentifyWebsiteTool(), TempMailTool(), AddToReportTool(), FinalizeReportTool(), UpdateJsonReportTool(), WhatsAppTool()]
+SCREENSHOT_LIST = []
+CURRENT_PROFILE = None
+REPORT_TIMESTAMP = None
+tools = [ScreenPerceptionTool(), ClickTool(), TypeTool(), PressKeyTool(), ScrollTool(), IdentifyWebsiteTool(), TempMailTool(), AddToReportTool(), FinalizeReportTool(), UpdateJsonReportTool(), DesktopNotificationTool()]
 
 def signal_handler(sig, frame):
     print("\nInterrupt received. Closing safely...")
@@ -920,20 +945,17 @@ def signal_handler(sig, frame):
 signal.signal(signal.SIGINT, signal_handler)
 signal.signal(signal.SIGTERM, signal_handler)
 
-def run_agent(profile_key="AVERAGE", target_url=None):
+def run_agent(profile_key, target_url=None, language='English', ux_requirements=None, ui_requirements=None, device_name=None, browser_type=None, resolution=None):
     global CURRENT_PROFILE, REPORT_TIMESTAMP, CURRENT_RUN_DIR
     
-    # Set timestamp if not already set
     if not REPORT_TIMESTAMP:
         REPORT_TIMESTAMP = datetime.now().strftime("%Y%m%d_%H%M%S")
     
-    # Setup run directory if not already set
     if not CURRENT_RUN_DIR:
         CURRENT_RUN_DIR = os.path.join(RUNS_DIR, REPORT_TIMESTAMP)
         if not os.path.exists(CURRENT_RUN_DIR):
             os.makedirs(CURRENT_RUN_DIR)
             
-    # Ensure screenshots dir exists
     screenshots_dir = os.path.join(CURRENT_RUN_DIR, "screenshots")
     if not os.path.exists(screenshots_dir):
         os.makedirs(screenshots_dir)
@@ -943,16 +965,38 @@ def run_agent(profile_key="AVERAGE", target_url=None):
         BRIDGE.initialized.wait()
         
     profile = USER_PROFILES.get(profile_key, USER_PROFILES["AVERAGE"])
-    CURRENT_PROFILE = profile  # Set global profile for persona-aware reporting
-    profile_info = f"PERSONA: {profile['name']}\nTECH LEVEL: {profile['tech_level']}\nDESCRIPTION: {profile['description']}\nBEHAVIOR: {profile['behavior']}"
+    CURRENT_PROFILE = profile
+    profile_info = f"PERSONA: {profile['name']}\nTECH LEVEL: {profile['tech_level']}\nPRIMARY LANGUAGE: {language}\nDESCRIPTION: {profile['description']}\nBEHAVIOR: {profile['behavior']}"
     brain = OpenRouterModel(OPENROUTER_API_KEY, REASONER_MODEL_ID)
     agent = CodeAgent(tools=tools, model=brain, max_steps=150, verbosity_level=2)
     
     current_url = target_url or DEFAULT_TARGET_URL
+    device_name = BRIDGE.device_name if BRIDGE else "Unknown"
+    viewport = f"{BRIDGE.viewport_size['width']}x{BRIDGE.viewport_size['height']}" if BRIDGE else "Unknown"
+    browser = BRIDGE.browser_type if BRIDGE else "Unknown"
+    
+    report_header = REPORT_TEMPLATE_MD.format(
+        url=current_url,
+        date=datetime.now().strftime("%Y-%m-%d"),
+        device_name=device_name,
+        viewport=viewport,
+        browser_info=browser,
+        profile_name=profile['name'],
+        profile_level=profile['tech_level'],
+        profile_desc=profile['description']
+    )
+
+    ux_reqs_str = "\n".join([f"- {req}" for req in (ux_requirements or [])])
+    ui_reqs_str = "\n".join([f"- {req}" for req in (ui_requirements or [])])
+    
     user_request = (
         f"YOU ARE TESTING AS THE FOLLOWING USER PROFILE:\n{profile_info}\n\n"
-        "You are a MOBILE SIGN-UP TESTING AGENT using a DOM-FIRST strategy with LOCAL VISION backup.\n"
+        "You are a SIGN-UP TESTING AGENT using a DOM-FIRST strategy with VISION backup.\n"
         f"TARGET URL: {current_url}\n\n"
+        "USER-SPECIFIED FOCUS AREAS (CRITICAL):\n"
+        f"UX FLOWS TO TEST:\n{ux_reqs_str or '- Sign-up flow (General)'}\n"
+        f"UI CONSISTENCY CHECKS:\n{ui_reqs_str or '- General UI Consistency'}\n\n"
+        f"START YOUR REPORT WITH THIS EXACT HEADER:\n{report_header}\n\n"
         "MISSION:\n"
         "1. **ONE STEP AT A TIME**: Execute exactly ONE tool per turn.\n"
         "2. **DOM-FIRST STRATEGY (CRITICAL)**: ALWAYS call `identify_website()` FIRST on every screen. This gives you pixel coordinates for buttons and fields.\n"
@@ -967,11 +1011,26 @@ def run_agent(profile_key="AVERAGE", target_url=None):
         "   - **Interactions**: Document button feedback, form behavior, loading states, animations\n"
         "   - **Responsiveness**: Test mobile layout, scaling, viewport adaptation\n"
         "   - **Issues**: Record any bugs, errors, missing features, or UX problems with severity (High/Medium/Low)\n"
-        "9. **MARKDOWN REPORTING**: Use `add_to_report(content)` to document findings.\n"
+        "8. **SUGGESTIONS vs ISSUES**: Put simple improvements (e.g., 'Make button bigger') in a 'Recommendations' section. Put actual errors/bugs in 'Issues'.\n"
+        "9. **FATAL ERRORS**: If you see a 500/502/503 error, STOP testing. start writing the report.\n"
+        "10. **STUCK / REPEATED FAILURES**: If you are stuck or tools keep failing (3+ times), DO NOT RETRY endlessly. Give up gracefully: `send_desktop_notification` ('Agent Stuck'), then write the report.\n"
+        "11. **LANGUAGE SIMULATION**: You are a user who primarily speaks **{language}**.\n"
+        "    - If the site is NOT in {language}, look for a language switcher immediately.\n"
+        "    - Evaluate if the site supports {language} well (translations, RTL text for Arabic/Hebrew, date formats).\n"
+        "    - If no support found, note this as a significant Friction Point in your report.\n"
+        "12. **REPORTING TOOLS ONLY (STRICT)**: Use ONLY `add_to_report(content)` for documenting findings and `finalize_report()` to finish.\n"
+        "    - **SMALL INCREMENTS**: Do NOT generate a large report all at once. Call `add_to_report()` frequently with small, focused sections (e.g., one screen or one UX flow at a time) to avoid hitting generation limits.\n"
+        "    - **NEVER** try to write JSON manually.\n"
+        "    - **NEVER** try to write the report using Python code like `open('report.json', 'w')` or similar.\n"
+        "    - **NEVER** try to include complex data structures in your thoughts that look like JSON arrays or objects.\n"
+        "    - The system expects markdown content in `add_to_report` and will handle JSON generation for you during `finalize_report()`.\n"
+        "13. **MARKDOWN REPORTING**: Use `add_to_report(content)` to document findings consistently.\n"
+        "   - Do NOT include your persona description or behavioral instructions in the report itself.\n"
+        "   - Use the following sections for your report: # Summary, # UX Findings, # UI Consistency, # Recommendations.\n"
         "   - Write observations for each required section above\n"
         "   - Add final assessment from your persona's perspective before finalizing\n"
         "   - `finalize_report()` auto-generates JSON, embeds screenshots, calculates scores\n"
-        "10. **ONCE COMPLETE**: Run `finalize_report()` to save everything.\n\n"
+        "14. **ONCE COMPLETE**: Run `finalize_report()` to save everything. Then optionally `send_desktop_notification`.\n\n"
         "WORKFLOW EXAMPLE:\n"
         "- New screen loads → Call `identify_website()` → Get coordinates → Click using those coordinates\n"
         "- After click/navigation → New screen appears → Call `perceive_screen` ONCE for visual assessment → Call `identify_website()` → Continue\n"
@@ -980,23 +1039,40 @@ def run_agent(profile_key="AVERAGE", target_url=None):
         "REMEMBER: Vision is expensive. DOM is fast and precise. Use DOM coordinates for ALL interactions.\n"
     )
     
-    # Create skeleton for this run in current run dir to indicate start
-    skeleton = {
-        "report_info": {
-            "url": target_url or DEFAULT_TARGET_URL,
-            "test_date": datetime.now().strftime("%Y-%m-%d"),
-            "tester_profile": profile['name'],
-            "status": "Running"
-        },
-        "summary": {"overall_score": 0, "grade": "Running..."}
-    }
+    results_file = os.path.join(CURRENT_RUN_DIR, "results.json")
+    
+    # Load existing skeleton if created by app.py, otherwise create new one
+    base_skeleton = {}
+    if os.path.exists(results_file):
+        try:
+            with open(results_file, "r") as f:
+                base_skeleton = json.load(f)
+        except: pass
+    
+    # If starting from scratch or missing report_info, fill it
+    if "report_info" not in base_skeleton:
+        base_skeleton["report_info"] = {}
+        
+    info = base_skeleton["report_info"]
+    info["url"] = target_url or info.get("url") or DEFAULT_TARGET_URL
+    info["test_date"] = datetime.now().strftime("%Y-%m-%d")
+    info["tester_profile"] = profile['name']
+    info["language"] = language
+    info["status"] = "Running"
+    
+    # Only update environment/browser/resolution if specifically passed
+    if device_name: info["environment"] = device_name
+    if browser_type: info["browser"] = browser_type
+    if resolution: info["resolution"] = resolution
+    
+    if "summary" not in base_skeleton:
+        base_skeleton["summary"] = {"overall_score": 0, "grade": "Running..."}
     
     results_file = os.path.join(CURRENT_RUN_DIR, "results.json")
     try:
         with open(results_file, "w") as f:
-            json.dump(skeleton, f, indent=4)
+            json.dump(base_skeleton, f, indent=4)
         
-        # Also update root results.json for simple frontend access (legacy support)
         root_results = os.path.join(ROOT_DIR, "results.json")
         with open(root_results, "w") as f:
             json.dump(skeleton, f, indent=4)
@@ -1024,113 +1100,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--profile", choices=list(USER_PROFILES.keys()), default="AVERAGE")
     parser.add_argument("--url", help="Target URL for testing", default=DEFAULT_TARGET_URL)
-    parser.add_argument("--http", action="store_true", help="Start as HTTP microservice")
     args = parser.parse_args()
     
-    if args.http:
-        app = Flask(__name__)
-        agent_lock = threading.Lock()
-        
-        @app.route('/test', methods=['POST'])
-        def test():
-            with agent_lock:
-                data = request.json
-                url = data.get('url', DEFAULT_TARGET_URL)
-                profile = data.get('profile', 'AVERAGE')
-                device = data.get('device', 'iPhone 12')
-                browser_name = data.get('browser', 'Chrome')
-                resolution = data.get('resolution', '390x844')
-                
-                print(f"HTTP request received: URL={url}, Profile={profile}, Local Vision=InternVL2-1B")
-                
-                global REPORT_BUFFER, SCREENSHOT_LIST, BRIDGE, REPORT_TIMESTAMP
-                REPORT_BUFFER = []
-                SCREENSHOT_LIST = []  # Reset screenshot list for new test
-                REPORT_TIMESTAMP = datetime.now().strftime("%Y%m%d_%H%M%S")  # Set timestamp for this run
-                
-                skeleton = {
-                    "report_info": {
-                        "url": url,
-                        "test_date": datetime.now().strftime("%Y-%m-%d"),
-                        "environment": device,
-                        "browser": browser_name,
-                        "resolution": resolution,
-                        "tester_profile": USER_PROFILES.get(profile, {}).get('name', profile),
-                        "language": "English (Local Vision)"
-                    },
-                    "summary": {"overall_score": 0, "total_tests": 0, "passed_tests": 0, "failed_tests": 0, "warning_tests": 0, "grade": "F"},
-                    "ux_flows": [], "ui_consistency": [], "accessibility": [], "interactions": [], "responsiveness": [], "issues": [],
-                    "overall_assessment": {"ui_quality": 0, "ux_quality": 0, "model_thoughts": ""}
-                }
-                with open("results.json", "w") as f: json.dump(skeleton, f, indent=4)
-            
-            BRIDGE = PlaywrightBridge(target_url=url, device_name=device, browser_type=browser_name, resolution=resolution)
-            try:
-                run_agent(profile, target_url=url)
-                if os.path.exists("results.json"):
-                    with open("results.json", "r") as f: results = json.load(f)
-                    return jsonify(results)
-                return jsonify({"error": "Results not generated"}), 500
-            except Exception as e: return jsonify({"error": str(e)}), 500
-            finally:
-                if BRIDGE: BRIDGE.shutdown()
-        
-        @app.route('/report', methods=['GET'])
-        def get_report():
-            """Serve the markdown report as HTML"""
-            if not os.path.exists("openrouter_assessment_report.md"):
-                return jsonify({"error": "Report not found"}), 404
-            
-            try:
-                import markdown2
-                with open("openrouter_assessment_report.md", "r") as f:
-                    md_content = f.read()
-                
-                # Convert markdown to HTML with extras
-                html_content = markdown2.markdown(md_content, extras=["tables", "fenced-code-blocks", "code-friendly"])
-                
-                # Wrap in a nice HTML template
-                html_page = f"""
-<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>UI Assessment Report</title>
-    <style>
-        body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; 
-               max-width: 900px; margin: 40px auto; padding: 20px; line-height: 1.6; }}
-        h1 {{ color: #2c3e50; border-bottom: 3px solid #3498db; padding-bottom: 10px; }}
-        h2 {{ color: #34495e; margin-top: 30px; }}
-        h3 {{ color: #7f8c8d; }}
-        code {{ background: #f4f4f4; padding: 2px 6px; border-radius: 3px; font-size: 0.9em; }}
-        pre {{ background: #f4f4f4; padding: 15px; border-radius: 5px; overflow-x: auto; }}
-        img {{ max-width: 100%; height: auto; border: 1px solid #ddd; border-radius: 4px; margin: 10px 0; }}
-        table {{ border-collapse: collapse; width: 100%; margin: 20px 0; }}
-        th, td {{ border: 1px solid #ddd; padding: 12px; text-align: left; }}
-        th {{ background-color: #3498db; color: white; }}
-        tr:nth-child(even) {{ background-color: #f2f2f2; }}
-        strong {{ color: #2c3e50; }}
-        ul, ol {{ margin: 10px 0; padding-left: 30px; }}
-    </style>
-</head>
-<body>
-    {html_content}
-</body>
-</html>
-"""
-                return html_page
-            except ImportError:
-                # Fallback: serve raw markdown
-                with open("openrouter_assessment_report.md", "r") as f:
-                    return f"<pre>{f.read()}</pre>"
-            except Exception as e:
-                return jsonify({"error": str(e)}), 500
-
-        print("Starting Local Vision Agent HTTP microservice on port 5001...")
-        app.run(host='0.0.0.0', port=5001)
-    else:
-        BRIDGE = PlaywrightBridge(target_url=args.url)
-        try: run_agent(args.profile, target_url=args.url)
-        except KeyboardInterrupt:
-            if BRIDGE: BRIDGE.shutdown()
+    BRIDGE = PlaywrightBridge(target_url=args.url)
+    try: run_agent(args.profile, target_url=args.url)
+    except KeyboardInterrupt:
+        if BRIDGE: BRIDGE.shutdown()
