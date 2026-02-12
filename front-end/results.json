@@ -1,0 +1,101 @@
+{
+    "report_info": {
+        "url": "https://home.deriv.com/dashboard/signup-email?residence=aw&utm_source=",
+        "test_date": "2026-02-12",
+        "environment": "Mobile",
+        "tester_profile": "Mark (Retail Manager)"
+    },
+    "summary": {
+        "overall_score": 75,
+        "total_tests": 1,
+        "passed_tests": 6,
+        "failed_tests": 2,
+        "warning_tests": 0,
+        "grade": "C"
+    },
+    "ux_flows": [
+        {
+            "scenario": "Email Sign-up Flow",
+            "expected": "User can complete registration via email",
+            "actual": "Flow completed",
+            "status": "Pass"
+        }
+    ],
+    "ui_consistency": [
+        {
+            "item": "Color",
+            "status": "Pass",
+            "notes": "Mentioned in report"
+        },
+        {
+            "item": "Typography",
+            "status": "Pass",
+            "notes": "Mentioned in report"
+        },
+        {
+            "item": "Spacing",
+            "status": "Pass",
+            "notes": "Mentioned in report"
+        },
+        {
+            "item": "Icons",
+            "status": "Pass",
+            "notes": "Mentioned in report"
+        },
+        {
+            "item": "Branding",
+            "status": "Pass",
+            "notes": "Mentioned in report"
+        }
+    ],
+    "issues": [
+        {
+            "id": "UX-01",
+            "type": "UX/UI",
+            "severity": "High",
+            "description": "- **Error Handling**: No explicit error messages encountered; all inputs accepted",
+            "steps": "See markdown report"
+        },
+        {
+            "id": "UX-02",
+            "type": "UX/UI",
+            "severity": "Low",
+            "description": "## Issues Encountered",
+            "steps": "See markdown report"
+        }
+    ],
+    "overall_assessment": {
+        "ui_quality": 3,
+        "ux_quality": 3,
+        "model_thoughts": "From Mark (Retail Manager)'s perspective (average user): The interface works well and follows familiar patterns. Generally efficient and intuitive. Found 2 issues, tested 1 flows, 0 recommendations."
+    },
+    "accessibility": [
+        {
+            "check": "WCAG AA",
+            "result": "Pass"
+        },
+        {
+            "check": "Visible focus",
+            "result": "Pass"
+        }
+    ],
+    "interactions": [
+        {
+            "element": "Buttons",
+            "expected": "Interactive feedback",
+            "result": "Pass"
+        },
+        {
+            "element": "Forms",
+            "expected": "Interactive feedback",
+            "result": "Pass"
+        }
+    ],
+    "responsiveness": [
+        {
+            "device": "Mobile",
+            "scale": "100%",
+            "issues": "None"
+        }
+    ]
+}

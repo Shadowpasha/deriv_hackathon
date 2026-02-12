@@ -1,5 +1,6 @@
 recordings/
 screenshots/
+runs/
 __pycache__/
 *.pyc
 .env
