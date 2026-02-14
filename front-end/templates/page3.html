@@ -302,8 +302,16 @@
                     <span class="info-value">{{ results.browser }}</span>
                 </div>
                 <div class="info-item">
+                    <span class="info-label">Testing Objective</span>
+                    <span class="info-value">{{ results.mission_goal }}</span>
+                </div>
+                <div class="info-item">
                     <span class="info-label">Tester Level</span>
                     <span class="info-value">{{ results.tester_level }}</span>
+                </div>
+                <div class="info-item">
+                    <span class="info-label">Persona Details</span>
+                    <span class="info-value">{{ results.tester_description or 'Standard Profile' }}</span>
                 </div>
                 <div class="info-item">
                     <span class="info-label">Language</span>

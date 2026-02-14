@@ -173,7 +173,56 @@ class PlaywrightBridge:
             )
             page = context.pages[0] if context.pages else context.new_page()
             
+            # Click visualization script
+            click_vis_js = """
+            window.addEventListener('mousedown', (e) => {
+                const dot = document.createElement('div');
+                dot.className = 'playwright-click-dot';
+                dot.style.position = 'fixed';
+                dot.style.left = (e.clientX - 15) + 'px';
+                dot.style.top = (e.clientY - 15) + 'px';
+                dot.style.width = '30px';
+                dot.style.height = '30px';
+                dot.style.borderRadius = '50%';
+                dot.style.background = 'rgba(255, 0, 0, 0.8)';
+                dot.style.border = '2px solid white';
+                dot.style.zIndex = '999999999';
+                dot.style.pointerEvents = 'none';
+                dot.style.transition = 'transform 0.4s ease-out, opacity 0.4s ease-out';
+                dot.style.transform = 'scale(0.2)';
+                document.body.appendChild(dot);
+                setTimeout(() => {
+                    dot.style.transform = 'scale(1.2)';
+                    dot.style.opacity = '0';
+                }, 10);
+                setTimeout(() => dot.remove(), 500);
+            }, true);
+            window.addEventListener('touchstart', (e) => {
+                const touch = e.touches[0];
+                const dot = document.createElement('div');
+                dot.className = 'playwright-touch-dot';
+                dot.style.position = 'fixed';
+                dot.style.left = (touch.clientX - 15) + 'px';
+                dot.style.top = (touch.clientY - 15) + 'px';
+                dot.style.width = '30px';
+                dot.style.height = '30px';
+                dot.style.borderRadius = '50%';
+                dot.style.background = 'rgba(0, 120, 255, 0.8)';
+                dot.style.border = '2px solid white';
+                dot.style.zIndex = '999999999';
+                dot.style.pointerEvents = 'none';
+                dot.style.transition = 'transform 0.4s ease-out, opacity 0.4s ease-out';
+                dot.style.transform = 'scale(0.2)';
+                document.body.appendChild(dot);
+                setTimeout(() => {
+                    dot.style.transform = 'scale(1.2)';
+                    dot.style.opacity = '0';
+                }, 10);
+                setTimeout(() => dot.remove(), 500);
+            }, true);
+            """
             try:
+                page.add_init_script(click_vis_js)
                 page.goto(self.target_url, timeout=45000)
                 page.wait_for_load_state("load", timeout=20000)
             except Exception as e:
@@ -221,6 +270,7 @@ REPORT_TEMPLATE_MD = """
 - **Browser**: {browser_info}
 - **Tester Profile**: {profile_name} ({profile_level})
 - **Tester Persona**: {profile_desc}
+- **Testing Objective**: {mission_goal}
 - **Language**: English
 
 ## 2. Test Results Summary
@@ -521,7 +571,11 @@ class TempMailTool(Tool):
                 msg_detail_resp.raise_for_status()
                 msg_data = msg_detail_resp.json()
                 
-                return f"From: {msg_data['from']['address']}\nSubject: {msg_data['subject']}\nContent: {msg_data['text']}"
+                import re
+                urls = re.findall(r'https?://[^\s<>"]+|www\.[^\s<>"]+', msg_data['text'])
+                links_str = "\n".join([f"- {url}" for url in urls]) if urls else "No links found."
+                
+                return f"From: {msg_data['from']['address']}\nSubject: {msg_data['subject']}\nContent: {msg_data['text']}\n\nEXTRACTED LINKS:\n{links_str}"
             
             return "Invalid action."
         except Exception as e:
@@ -611,7 +665,7 @@ class FinalizeReportTool(Tool):
     inputs = {}
     output_type = "string"
     def forward(self):
-        global REPORT_BUFFER, SCREENSHOT_LIST, REPORT_TIMESTAMP, CURRENT_RUN_DIR
+        global REPORT_BUFFER, SCREENSHOT_LIST, REPORT_TIMESTAMP, CURRENT_RUN_DIR, CURRENT_PROFILE, MISSION_GOAL, CURRENT_URL, BRIDGE
         
         if CURRENT_RUN_DIR:
             report_subdir = CURRENT_RUN_DIR
@@ -701,19 +755,65 @@ class FinalizeReportTool(Tool):
         try:
             json_data = {}
             
-            # Improve summary statistics calculation
-            # Actually find how many passes/fails are in tables or lists
-            passed_tests_count = md_content.lower().count('status | pass') + md_content.lower().count('| pass |') + md_content.lower().count(': pass')
-            failed_tests_count = md_content.lower().count('status | fail') + md_content.lower().count('| fail |') + md_content.lower().count(': fail')
-            warning_tests_count = md_content.lower().count('status | warning') + md_content.lower().count('| warning |') + md_content.lower().count(': warning')
+            # Global variables already declared at top
             
-            # Heuristic for score if not explicitly present
-            if passed_tests_count + failed_tests_count > 0:
-                score = int((passed_tests_count / (passed_tests_count + failed_tests_count + (warning_tests_count * 0.5))) * 100)
+            json_data['report_info'] = {
+                'url': CURRENT_URL,
+                'test_date': datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                'environment': BRIDGE.device_name if BRIDGE else "Desktop",
+                'browser': BRIDGE.browser_type if BRIDGE else "Chrome",
+                'resolution': f"{BRIDGE.viewport_size['width']}x{BRIDGE.viewport_size['height']}" if BRIDGE else "1280x800",
+                'tester_profile': CURRENT_PROFILE['name'] if CURRENT_PROFILE else "Average",
+                'tester_description': CURRENT_PROFILE['description'] if CURRENT_PROFILE else "",
+                'mission_goal': MISSION_GOAL,
+                'language': 'English'
+            }
+            
+            lines = md_content.split('\n')
+            
+            # Map of (scenario, item) -> status to avoid overcounting duplicates
+            unique_results = {}
+            
+            current_scenario = "General"
+            for line in lines:
+                clean_line = line.strip()
+                if clean_line.startswith('#'):
+                    current_scenario = clean_line.lstrip('# ').strip()
+                    continue
+                
+                line_lower = line.lower()
+                if '|' in line and any(status in line_lower for status in ['pass', 'fail', 'warning', 'error']):
+                    # Likely a table row with status
+                    parts = [p.strip() for p in line.split('|') if p.strip()]
+                    if len(parts) >= 2:
+                        # Find status column
+                        status = "Pass"
+                        status_found = False
+                        for p in parts:
+                            pl = p.lower()
+                            if pl == 'pass': status = 'Pass'; status_found = True; break
+                            if pl == 'fail' or pl == 'error': status = 'Fail'; status_found = True; break
+                            if pl == 'warning': status = 'Warning'; status_found = True; break
+                        
+                        if not status_found: continue
+                        
+                        item = parts[0]
+                        # Use a simple key. We skip common headers
+                        if item.lower() not in ['item', 'scenario', 'element', '---', 'status', 'result']:
+                            unique_results[(current_scenario, item)] = status
+
+            passed_tests_count = sum(1 for s in unique_results.values() if s == 'Pass')
+            failed_tests_count = sum(1 for s in unique_results.values() if s == 'Fail')
+            warning_tests_count = sum(1 for s in unique_results.values() if s == 'Warning')
+            
+            total_tests = len(unique_results)
+            
+            # Heuristic for score
+            if total_tests > 0:
+                score = int((passed_tests_count / (total_tests)) * 100)
             else:
                 score = 50
             
-            # Cap score
             score = max(0, min(100, score))
             
             if score >= 90: grade = 'A'
@@ -724,14 +824,23 @@ class FinalizeReportTool(Tool):
             
             json_data['summary'] = {
                 'overall_score': score,
-                'total_tests': passed_tests_count + failed_tests_count + warning_tests_count,
+                'total_tests': total_tests,
                 'passed_tests': passed_tests_count,
                 'failed_tests': failed_tests_count,
                 'warning_tests': warning_tests_count,
                 'grade': grade
             }
+            recommendations_count = warning_tests_count
             
             ux_flows = []
+            if MISSION_GOAL and MISSION_GOAL != "Standard Sign-up Flow":
+                ux_flows.append({
+                    'scenario': MISSION_GOAL,
+                    'expected': 'Specific behavioral objective met',
+                    'actual': 'Mission completed' if 'complet' in md_content.lower() or 'finish' in md_content.lower() else 'Partial completion / Obstacles found',
+                    'status': 'Pass' if score > 60 else 'Fail'
+                })
+            
             if 'sign-up' in md_content.lower() or 'signup' in md_content.lower():
                 ux_flows.append({
                     'scenario': 'Email Sign-up Flow',
@@ -857,14 +966,19 @@ class FinalizeReportTool(Tool):
                         continue
 
                 # Parse Issues (Critical only as requested)
-                if any(word in line_lower for word in ['issue', 'problem', 'bug', 'error', 'broken', 'fail', 'crash', '500', 'fatal']):
-                    # FILTER: Skip summary lines that just report counts
-                    if any(pattern in line_lower for pattern in ['failed tests:', 'total tests:', 'passed tests:', 'warning tests:']):
+                if any(word in line_lower for word in ['bug', 'error', 'broken', 'crash', '500', 'fatal']) or \
+                   (('issue' in line_lower or 'fail' in line_lower or 'problem' in line_lower) and ('ux' in (current_section or '') or 'issue' in (current_section or ''))):
+                    
+                    # FILTER: Strict summary line exclusion
+                    if any(pattern in line_lower for pattern in ['tests:', 'tests *', 'quality:', 'observations:', 'stars']):
                         continue
                     
-                    # FILTER: Skip common report noise or non-issue lines
-                    if 'no critical bugs' in line_lower or 'all standard conventions followed' in line_lower:
+                    # FILTER: Skip common noise
+                    if any(noise in line_lower for noise in ['no critical bugs', 'all standard conventions', 'verification incomplete', 'resend not testable']):
                         continue
+
+                    if not (clean_line.startswith('-') or clean_line.startswith('*') or clean_line[0].isdigit() or '|' in clean_line):
+                         continue
 
                     severity = 'Medium'
                     if any(word in line_lower for word in ['critical', 'fatal', 'crash', '500']): severity = 'High'
@@ -873,7 +987,7 @@ class FinalizeReportTool(Tool):
                         'id': f'ISS-{issue_id:02d}',
                         'type': 'Bug' if 'bug' in line_lower else 'UX Issue',
                         'severity': severity,
-                        'description': clean_line.lstrip('-* '),
+                        'description': clean_line.lstrip('-*0123456789. '),
                         'steps': 'See report details'
                     })
                     issue_id += 1
@@ -882,31 +996,49 @@ class FinalizeReportTool(Tool):
             json_data['recommendations'] = recommendations
 
             
-            global CURRENT_PROFILE
+            # Global variables already declared at top
+            
             if CURRENT_PROFILE:
                 persona_name = CURRENT_PROFILE.get('name', 'Unknown')
-                tech_level = CURRENT_PROFILE.get('tech_level', 'Unknown')
+                persona_desc = CURRENT_PROFILE.get('description', 'Unknown')
+                persona_behavior = CURRENT_PROFILE.get('behavior', 'Unknown')
                 
-                if tech_level == 'Very Low':
-                    persona_thoughts = f"From {persona_name}'s perspective (low-tech user): "
-                    if score > 70:
-                        persona_thoughts += "The interface is clear and easy to follow. Text labels are helpful and the flow feels safe."
-                    else:
-                        persona_thoughts += "Some areas are confusing or overwhelming. More guidance and clearer labels would help."
-                elif tech_level == 'High':
-                    persona_thoughts = f"From {persona_name}'s perspective (tech-savvy user): "
-                    if score > 70:
-                        persona_thoughts += "The interface is functional but lacks polish. Missing advanced features and optimizations."
-                    else:
-                        persona_thoughts += "Significant UX debt detected. Poor performance, missing pro features, and inconsistent design patterns."
-                else: 
-                    persona_thoughts = f"From {persona_name}'s perspective (average user): "
-                    if score > 70:
-                        persona_thoughts += "The interface works well and follows familiar patterns. Generally efficient and intuitive."
-                    else:
-                        persona_thoughts += "Some usability issues that could frustrate users. The flow could be smoother."
+                # LLM-Powered Assessment
+                print(f"Generating persona-based assessment for: {persona_name}...")
+                assessment_model = OpenRouterModel(api_key=OPENROUTER_API_KEY, model_id=REASONER_MODEL_ID)
                 
-                persona_thoughts += f" Found {len(issues)} issues, tested {len(ux_flows)} flows, {recommendations_count} recommendations."
+                assessment_prompt = f"""
+As a high-end UI/UX auditor, write a concise but immersive assessment of the application from the exact perspective of the following user persona.
+
+PERSONA: {persona_name}
+DESCRIPTION: {persona_desc}
+BEHAVIORAL STYLE: {persona_behavior}
+
+TESTING OBJECTIVE: {MISSION_GOAL}
+OVERALL SCORE: {score}/100
+ISSUES FOUND: {len(issues)}
+RECOMMENDATIONS: {len(recommendations)}
+
+REPORT CONTENT:
+{md_content}
+
+INSTRUCTIONS:
+1. Write in the FIRST PERSON as this persona.
+2. Be descriptive but concise.
+3. If the persona is "frustrated", "old", "impatient", or "tech-savvy", reflect that exactly in the tone and vocabulary.
+4. Explain WHY certain issues bothered you or WHY the experience was good/bad based on your specific needs.
+5. Provide a conclusion on whether this application meets your needs.
+6. Make the response between 5 to 10 sentences long.
+7. Do not mention that you are an AI. Stay in character.
+"""
+                try:
+                    # Use a small timeout for the summary generation specifically
+                    response = assessment_model.generate([{"role": "user", "content": assessment_prompt}])
+                    persona_thoughts = response.content
+                except Exception as e:
+                    print(f"Warning: LLM assessment failed: {e}")
+                    # Fallback to simple summary
+                    persona_thoughts = f"From {persona_name}'s perspective: The testing concluded with a score of {score}. Found {len(issues)} issues and {len(recommendations)} recommendations. (Note: Detailed persona generation failed due to: {e})"
             else:
                 persona_thoughts = f"Auto-generated from markdown report. Found {len(issues)} issues, {len(ux_flows)} flows tested, {recommendations_count} recommendations."
             
@@ -943,6 +1075,8 @@ REPORT_BUFFER = []
 SCREENSHOT_LIST = []
 CURRENT_PROFILE = None
 REPORT_TIMESTAMP = None
+MISSION_GOAL = "Standard Sign-up Flow"
+CURRENT_URL = "Unknown"
 tools = [ScreenPerceptionTool(), ClickTool(), TypeTool(), PressKeyTool(), ScrollTool(), IdentifyWebsiteTool(), TempMailTool(), AddToReportTool(), FinalizeReportTool(), UpdateJsonReportTool(), DesktopNotificationTool()]
 
 def signal_handler(sig, frame):
@@ -955,8 +1089,9 @@ signal.signal(signal.SIGINT, signal_handler)
 signal.signal(signal.SIGTERM, signal_handler)
 
 def run_agent(profile_key, target_url=None, language='English', ux_requirements=None, ui_requirements=None, device_name=None, browser_type=None, resolution=None, custom_mission=None):
-    global CURRENT_PROFILE, REPORT_TIMESTAMP, CURRENT_RUN_DIR
+    global CURRENT_PROFILE, REPORT_TIMESTAMP, CURRENT_RUN_DIR, MISSION_GOAL, CURRENT_URL
     
+    CURRENT_URL = target_url or DEFAULT_TARGET_URL
     if not REPORT_TIMESTAMP:
         REPORT_TIMESTAMP = datetime.now().strftime("%Y%m%d_%H%M%S")
     
@@ -973,7 +1108,17 @@ def run_agent(profile_key, target_url=None, language='English', ux_requirements=
         BRIDGE.target_url = target_url or DEFAULT_TARGET_URL
         BRIDGE.initialized.wait()
         
-    profile = USER_PROFILES.get(profile_key, USER_PROFILES["AVERAGE"])
+    if profile_key and str(profile_key).startswith("Custom:"):
+        custom_desc = profile_key[7:].strip()
+        profile = {
+            "name": "Custom Explorer",
+            "tech_level": "Average",
+            "description": custom_desc,
+            "behavior": f"Behave according to this description: {custom_desc}"
+        }
+    else:
+        profile = USER_PROFILES.get(profile_key, USER_PROFILES["AVERAGE"])
+        
     CURRENT_PROFILE = profile
     profile_info = f"PERSONA: {profile['name']}\nTECH LEVEL: {profile['tech_level']}\nPRIMARY LANGUAGE: {language}\nDESCRIPTION: {profile['description']}\nBEHAVIOR: {profile['behavior']}"
     brain = OpenRouterModel(OPENROUTER_API_KEY, REASONER_MODEL_ID)
@@ -992,7 +1137,8 @@ def run_agent(profile_key, target_url=None, language='English', ux_requirements=
         browser_info=browser,
         profile_name=profile['name'],
         profile_level=profile['tech_level'],
-        profile_desc=profile['description']
+        profile_desc=profile['description'],
+        mission_goal=MISSION_GOAL
     )
 
     ux_reqs_str = "\n".join([f"- {req}" for req in (ux_requirements or [])])
@@ -1002,9 +1148,11 @@ def run_agent(profile_key, target_url=None, language='English', ux_requirements=
     if custom_mission:
         agent_type = "CUSTOM TESTING AGENT"
         mission_goal = f"CUSTOM MISSION: {custom_mission}"
+        MISSION_GOAL = custom_mission
     else:
         agent_type = "SIGN-UP TESTING AGENT"
         mission_goal = "MISSION: Complete the traditional Sign-up flow using the email method."
+        MISSION_GOAL = "Standard Sign-up Flow"
 
     user_request = (
         f"YOU ARE TESTING AS THE FOLLOWING USER PROFILE:\n{profile_info}\n\n"
@@ -1022,7 +1170,7 @@ def run_agent(profile_key, target_url=None, language='English', ux_requirements=
         "4. **VISION ONLY FOR NEW SCREENS**: Call `perceive_screen` ONLY when you reach a completely NEW screen (after navigation/click). Use it ONCE per new screen for visual assessment, then rely on DOM coordinates.\n"
         "5. **NEVER use perceive_screen for clicking**: The DOM gives you exact coordinates - use those with `click_at_position(x, y)`.\n"
         "6. **TRADITIONAL SIGN-UP**: Always use the email flow. NEVER social logins.\n"
-        "7. **EMAIL VERIFICATION**: Use `temp_mail` for addresses and codes.\n"
+        "7. **EMAIL VERIFICATION**: Use `temp_mail` for addresses and codes.If they send a verification link then get the link and go to the link to verify.\n"
         "8. **REQUIRED REPORT SECTIONS**: While testing, gather data for these specific areas:\n"
         "   - **UI Consistency**: Note colors, typography, spacing, alignment, icons, branding consistency\n"
         "   - **Accessibility**: Check color contrast, text readability, keyboard navigation, focus states, ARIA labels\n"
@@ -1036,23 +1184,24 @@ def run_agent(profile_key, target_url=None, language='English', ux_requirements=
         "8. **SUGGESTIONS vs ISSUES**: Put simple improvements (e.g., 'Make button bigger') in a 'Recommendations' section. Put actual errors/bugs in 'Issues'.\n"
         "9. **FATAL ERRORS**: If you see a 500/502/503 error, STOP testing. start writing the report.\n"
         "10. **STUCK / REPEATED FAILURES**: If you are stuck or tools keep failing (3+ times), DO NOT RETRY endlessly. Give up gracefully: `send_desktop_notification` ('Agent Stuck'), then write the report.\n"
-        "11. **LANGUAGE SIMULATION**: You are a user who primarily speaks **{language}**.\n"
+        "11. when the flow is completed then make sure to start writing the report.\n"
+        "12. **LANGUAGE SIMULATION**: You are a user who primarily speaks **{language}**.\n"
         "    - If the site is NOT in {language}, look for a language switcher immediately.\n"
         "    - Evaluate if the site supports {language} well (translations, RTL text for Arabic/Hebrew, date formats).\n"
         "    - If no support found, note this as a significant Friction Point in your report.\n"
-        "12. **REPORTING TOOLS ONLY (STRICT)**: Use ONLY `add_to_report(content)` for documenting findings and `finalize_report()` to finish.\n"
+        "13. **REPORTING TOOLS ONLY (STRICT)**: Use ONLY `add_to_report(content)` for documenting findings and `finalize_report()` to finish.\n"
         "    - **SMALL INCREMENTS**: Do NOT generate a large report all at once. Call `add_to_report()` frequently with small, focused sections (e.g., one screen or one UX flow at a time) to avoid hitting generation limits.\n"
         "    - **NEVER** try to write JSON manually.\n"
         "    - **NEVER** try to write the report using Python code like `open('report.json', 'w')` or similar.\n"
         "    - **NEVER** try to include complex data structures in your thoughts that look like JSON arrays or objects.\n"
         "    - The system expects markdown content in `add_to_report` and will handle JSON generation for you during `finalize_report()`.\n"
-        "13. **MARKDOWN REPORTING**: Use `add_to_report(content)` to document findings consistently.\n"
+        "14. **MARKDOWN REPORTING**: Use `add_to_report(content)` to document findings consistently.\n"
         "   - Do NOT include your persona description or behavioral instructions in the report itself.\n"
         "   - Use the following sections for your report: # Summary, # UX Findings, # UI Consistency, # Recommendations.\n"
         "   - Write observations for each required section above\n"
-        "   - Add final assessment from your persona's perspective before finalizing\n"
+        "   - Add final assessment from your persona's perspective before finalizing and make it long enough for the user to infer the feelings of the persona.\n"
         "   - `finalize_report()` auto-generates JSON, embeds screenshots, calculates scores\n"
-        "14. **ONCE COMPLETE**: Run `finalize_report()` to save everything. Then optionally `send_desktop_notification`.\n\n"
+        "15. **ONCE COMPLETE**: Run `finalize_report()` to save everything. Then optionally `send_desktop_notification`.\n\n"
         "WORKFLOW EXAMPLE:\n"
         "- New screen loads → Call `identify_website()` → Get coordinates → Click using those coordinates\n"
         "- After click/navigation → New screen appears → Call `perceive_screen` ONCE for visual assessment → Call `identify_website()` → Continue\n"

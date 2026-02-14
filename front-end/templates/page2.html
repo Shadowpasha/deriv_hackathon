@@ -526,18 +526,13 @@
 
                 <div class="checkbox-group">
                     <label class="checkbox-item checked">
-                        <input type="checkbox" name="ux_flow" value="signup" checked>
+                        <input type="radio" name="ux_flow" value="signup" checked>
                         <span class="checkbox-label">Standard Sign-up Flow</span>
                     </label>
 
                     <label class="checkbox-item">
-                        <input type="checkbox" name="ux_flow" value="custom" id="customObjectiveToggle">
+                        <input type="radio" name="ux_flow" value="custom" id="customObjectiveToggle">
                         <span class="checkbox-label">Custom Testing Objective</span>
-                    </label>
-
-                    <label class="checkbox-item">
-                        <input type="checkbox" id="customFlowToggle">
-                        <span class="checkbox-label">Add Detailed Flows</span>
                     </label>
                 </div>
 
@@ -552,12 +547,6 @@
                     </div>
                 </div>
 
-                <!-- Custom Flows Container -->
-                <div class="custom-flows-container" id="customFlowsContainer">
-                    <div id="flowRowsContainer">
-                        <!-- Rows will be added by JavaScript -->
-                    </div>
-                </div>
             </div>
 
             <!-- UI Consistency Checklist Section -->
@@ -617,18 +606,25 @@
     </div>
 
     <script>
-        // Add checked class to checkboxes on load and change
-        document.querySelectorAll('.checkbox-item input[type="checkbox"]').forEach(checkbox => {
+        // Add checked class to checkboxes/radios on load and change
+        document.querySelectorAll('.checkbox-item input').forEach(input => {
             const updateCheckedClass = () => {
-                if (checkbox.checked) {
-                    checkbox.closest('.checkbox-item').classList.add('checked');
+                // For radio buttons, we need to uncheck others in the same group
+                if (input.type === 'radio' && input.checked) {
+                    document.querySelectorAll(`input[name="${input.name}"]`).forEach(other => {
+                        other.closest('.checkbox-item').classList.remove('checked');
+                    });
+                }
+
+                if (input.checked) {
+                    input.closest('.checkbox-item').classList.add('checked');
                 } else {
-                    checkbox.closest('.checkbox-item').classList.remove('checked');
+                    input.closest('.checkbox-item').classList.remove('checked');
                 }
             };
 
             updateCheckedClass();
-            checkbox.addEventListener('change', updateCheckedClass);
+            input.addEventListener('change', updateCheckedClass);
         });
 
         // Custom Objective Toggle
@@ -636,121 +632,26 @@
         const customObjectiveContainer = document.getElementById('customObjectiveContainer');
 
         if (customObjectiveToggle) {
-            customObjectiveToggle.addEventListener('change', function () {
-                if (this.checked) {
+            const handleObjectiveToggle = function () {
+                if (customObjectiveToggle.checked) {
                     customObjectiveContainer.style.display = 'block';
                     customObjectiveContainer.classList.add('active');
                 } else {
                     customObjectiveContainer.style.display = 'none';
                     customObjectiveContainer.classList.remove('active');
                 }
+            };
+
+            // Initial check
+            handleObjectiveToggle();
+
+            // Listen to any changes in the ux_flow group
+            document.querySelectorAll('input[name="ux_flow"]').forEach(radio => {
+                radio.addEventListener('change', handleObjectiveToggle);
             });
         }
 
-        // UX Flow Custom Flows Management - Enhanced Logic
-        const customFlowToggle = document.getElementById('customFlowToggle');
-        const customFlowsContainer = document.getElementById('customFlowsContainer');
-        const flowRowsContainer = document.getElementById('flowRowsContainer');
-        let flowRowCount = 0;
-        let flowRows = [];
-
-        customFlowToggle.addEventListener('change', function () {
-            if (this.checked) {
-                customFlowsContainer.classList.add('active');
-                if (flowRows.length === 0) {
-                    addFlowRow();
-                }
-            } else {
-                customFlowsContainer.classList.remove('active');
-                flowRowsContainer.innerHTML = '';
-                flowRows = [];
-                flowRowCount = 0;
-            }
-        });
-
-        function addFlowRow() {
-            const rowId = `flow-row-${flowRowCount}`;
-            const row = document.createElement('div');
-            row.className = 'flow-row';
-            row.id = rowId;
-            row.dataset.rowIndex = flowRowCount;
-
-            row.innerHTML = `
-                <div class="flow-input-group">
-                    <label class="flow-label">Flow Name</label>
-                    <input 
-                        type="text" 
-                        class="flow-input flow-name" 
-                        name="custom_flow_name[]" 
-                        placeholder="e.g., Checkout process"
-                        data-row="${flowRowCount}"
-                    >
-                </div>
-                <div class="flow-input-group">
-                    <label class="flow-label">Description</label>
-                    <input 
-                        type="text" 
-                        class="flow-input flow-description" 
-                        name="custom_flow_description[]" 
-                        placeholder="e.g., User completes purchase from cart to confirmation"
-                    >
-                </div>
-                <div class="delete-btn-wrapper"></div>
-            `;
-
-            flowRowsContainer.appendChild(row);
-            flowRows.push({ id: rowId, index: flowRowCount, filled: false });
-
-            // Add event listeners to inputs
-            const flowNameInput = row.querySelector('.flow-name');
-            const flowDescInput = row.querySelector('.flow-description');
-
-            const checkIfFilled = () => {
-                const rowData = flowRows.find(r => r.id === rowId);
-                const isFilled = flowNameInput.value.trim() !== '';
-
-                if (isFilled && !rowData.filled) {
-                    // Row just became filled
-                    rowData.filled = true;
-                    addDeleteButton(row);
-
-                    // Check if we need to add a new empty row
-                    const hasEmptyRow = flowRows.some(r => !r.filled);
-                    if (!hasEmptyRow) {
-                        flowRowCount++;
-                        addFlowRow();
-                    }
-                } else if (!isFilled && rowData.filled) {
-                    // Row just became empty
-                    rowData.filled = false;
-                }
-            };
-
-            flowNameInput.addEventListener('input', checkIfFilled);
-            flowDescInput.addEventListener('input', checkIfFilled);
-
-            flowRowCount++;
-        }
-
-        function addDeleteButton(row) {
-            const deleteWrapper = row.querySelector('.delete-btn-wrapper');
-            deleteWrapper.innerHTML = '<button type="button" class="delete-btn" onclick="deleteFlowRow(\'' + row.id + '\')">✕</button>';
-        }
-
-        function deleteFlowRow(rowId) {
-            const row = document.getElementById(rowId);
-            if (row) {
-                // Remove from array
-                flowRows = flowRows.filter(r => r.id !== rowId);
-                row.remove();
-
-                // Ensure we always have at least one empty row
-                const hasEmptyRow = flowRows.some(r => !r.filled);
-                if (!hasEmptyRow) {
-                    addFlowRow();
-                }
-            }
-        }
+        // Multi-flow logic removed as requested for simplification
 
         // UI Consistency Custom Requirements Management - Enhanced Logic
         const customUIToggle = document.getElementById('customUIToggle');
@@ -850,13 +751,20 @@
         document.getElementById('configForm').addEventListener('submit', function (e) {
             e.preventDefault();
 
-            // Check if at least one UX flow is selected
-            const uxFlows = document.querySelectorAll('input[name="ux_flow"]:checked');
-            const filledFlows = flowRows.filter(r => r.filled);
+            // Check if one UX flow is selected
+            const uxFlowRadio = document.querySelector('input[name="ux_flow"]:checked');
 
-            if (uxFlows.length === 0 && filledFlows.length === 0 && !customFlowToggle.checked) {
-                alert('Please select at least one UX flow or add a custom flow');
+            if (!uxFlowRadio) {
+                alert('Please select a UX flow');
                 return;
+            }
+
+            if (uxFlowRadio.value === 'custom') {
+                const objective = document.querySelector('textarea[name="custom_objective"]').value.trim();
+                if (!objective) {
+                    alert('Please describe your custom testing objective');
+                    return;
+                }
             }
 
             // Check if at least one UI check is selected

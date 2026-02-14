@@ -1,0 +1,91 @@
+{
+    "report_info": {
+        "url": "https://home.deriv.com/dashboard/signup-email?residence=aw&utm_source=",
+        "test_date": "2026-02-14 13:34:14",
+        "environment": "iOS",
+        "browser": "chrome",
+        "resolution": "390x844",
+        "tester_profile": "Mark (Retail Manager)",
+        "tester_description": "You are Mark, a 35-year-old retail manager. You use your phone for banking, social media, and shopping. You are familiar with standard web patterns like hamburger menus and 'Next' buttons. You want things to 'just work' and don't have much patience for bugs, but you can usually figure things out. Your report should focus on efficiency and standard usability conventions.",
+        "mission_goal": "Standard Sign-up Flow",
+        "language": "English"
+    },
+    "summary": {
+        "overall_score": 50,
+        "total_tests": 0,
+        "passed_tests": 0,
+        "failed_tests": 0,
+        "warning_tests": 0,
+        "grade": "F"
+    },
+    "ux_flows": [
+        {
+            "scenario": "Email Sign-up Flow",
+            "expected": "User can complete registration via email",
+            "actual": "Flow completed",
+            "status": "Fail"
+        }
+    ],
+    "ui_consistency": [],
+    "accessibility": [],
+    "responsiveness": [
+        {
+            "device": "Mobile Viewport",
+            "percentage": 50,
+            "issues": "None detected"
+        }
+    ],
+    "test_scope": [
+        {
+            "name": "Layout & visual consistency",
+            "checked": true
+        },
+        {
+            "name": "Responsiveness",
+            "checked": true
+        },
+        {
+            "name": "Accessibility",
+            "checked": false
+        },
+        {
+            "name": "Navigation & user flow",
+            "checked": true
+        },
+        {
+            "name": "Micro-interactions & animations",
+            "checked": true
+        },
+        {
+            "name": "Error states & empty states",
+            "checked": false
+        }
+    ],
+    "interactions": [
+        {
+            "element": "Buttons",
+            "expected": "Interactive feedback",
+            "result": "Needs improvement"
+        },
+        {
+            "element": "Forms",
+            "expected": "Interactive feedback",
+            "result": "Needs improvement"
+        }
+    ],
+    "issues": [
+        {
+            "id": "ISS-01",
+            "type": "Bug",
+            "severity": "Medium",
+            "description": "General Observations**: The sign-up flow started smoothly with clear email/password screens, but encountered several issues. The 6-digit code entry fields worked but required careful positioning. The password strength indicator was helpful. The main blocker occurred on the Personal Details screen where all fields were filled correctly (first name: Mark, last name: Smith, DOB: 15/05/1990, phone: 15551234567, citizenship: United States) but the 'Next' button remained unresponsive, preventing completion. Additionally, the citizenship search dropdown displayed a bug with repeated Azerbaijan entries after typing.",
+            "steps": "See report details"
+        }
+    ],
+    "recommendations": [],
+    "overall_assessment": {
+        "ui_quality": 2.5,
+        "ux_quality": 2.5,
+        "model_thoughts": "As a retail manager, I need things fast and reliable, and this sign-up flow wasted my time. Starting was fine\u2014email, password, and the 6-digit code fields were straightforward, though those little boxes needed too much precision on my phone screen. But then everything stopped cold on the personal details page. I entered everything right: Mark Smith, 15/05/1990, my real phone number, United States citizenship. The \"Next\" button just sat there, completely unresponsive. No error message, no hint why. That\u2019s a total blocker. On top of that, the citizenship search dropdown showed the same Azerbaijan entry repeated after typing\u2014a clear bug that made me doubt the data. For an app I\u2019m trusting with personal info, this felt sloppy. The whole point for me is efficiency: I follow standard paths and expect them to work. This failed at the most basic step. No, this application doesn\u2019t meet my needs."
+    }
+}

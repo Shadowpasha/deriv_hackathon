@@ -197,8 +197,10 @@ document.addEventListener('DOMContentLoaded', function () {
                         showCustomInput('customBrowserWrapper');
                     } else if (selectName === 'browser' && value !== 'Custom') {
                         hideCustomInput('customBrowserWrapper');
-                    } else if (selectName === 'tester_level') {
-                        // All tester levels are predefined now
+                    } else if (selectName === 'tester_level' && value === 'Custom') {
+                        showCustomInput('customTesterWrapper');
+                    } else if (selectName === 'tester_level' && value !== 'Custom') {
+                        hideCustomInput('customTesterWrapper');
                     } else if (selectName === 'language' && value === 'Custom') {
                         showCustomInput('customLanguageWrapper');
                     } else if (selectName === 'language' && value !== 'Custom') {

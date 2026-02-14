@@ -94,6 +94,7 @@ def run_test():
     session['browser'] = request.form.get('browser', 'Chrome')
     
     session['tester_level'] = request.form.get('tester_level', 'AVERAGE')
+    session['custom_tester'] = request.form.get('custom_tester', '')
     session['language'] = request.form.get('language', 'English')
     
     # Clean up resolution string (e.g., "390x844 (iPhone 12)" -> "390x844")
@@ -125,9 +126,7 @@ def results():
     # Get configuration from page2
     if request.method == 'POST':
         # Store UX flows
-        ux_flows = request.form.getlist('ux_flow')
-        custom_flow_names = request.form.getlist('custom_flow_name[]')
-        custom_flow_descriptions = request.form.getlist('custom_flow_description[]')
+        ux_flow = request.form.get('ux_flow', 'signup')
         custom_objective = request.form.get('custom_objective', '')
         
         # Store UI checks
@@ -135,22 +134,22 @@ def results():
         custom_ui_requirements = request.form.getlist('custom_ui_requirement[]')
         
         # Store in session
-        session['ux_flows'] = ux_flows
-        session['custom_flows'] = [
-            {'name': name, 'description': desc} 
-            for name, desc in zip(custom_flow_names, custom_flow_descriptions)
-            if name.strip()
-        ]
+        session['ux_flow'] = ux_flow
         session['ui_checks'] = ui_checks
         session['custom_ui'] = [req for req in custom_ui_requirements if req.strip()]
         session['custom_objective'] = custom_objective
     
     # Collect requirements for agent
     ux_reqs = []
-    for flow in session.get('ux_flows', []):
-        if flow == 'signup': ux_reqs.append("Sign-up flow completion")
-    for custom in session.get('custom_flows', []):
-        ux_reqs.append(f"Custom Flow: {custom['name']} ({custom['description']})")
+    ux_flow = session.get('ux_flow', 'signup')
+    if ux_flow == 'signup':
+        ux_reqs.append("Standard Sign-up Flow completion")
+    elif ux_flow == 'custom' and session.get('custom_objective'):
+        ux_reqs.append(f"Custom Objective: {session.get('custom_objective')}")
+    
+    # Handle custom persona
+    if tester_level == "Custom" and session.get('custom_tester'):
+        tester_level = f"Custom: {session.get('custom_tester')}"
         
     ui_reqs = []
     ui_mapping = {
@@ -213,7 +212,11 @@ def generate_test_results(url, test_date, device, browser, resolution, tester_le
         'AVERAGE': 'AVERAGE',
         'TECH_SAVVY': 'TECH_SAVVY'
     }
-    agent_profile = profile_mapping.get(tester_level, 'AVERAGE')
+    # If it starts with Custom:, pass the whole string. Otherwise map it.
+    if tester_level and tester_level.startswith('Custom:'):
+        agent_profile = tester_level
+    else:
+        agent_profile = profile_mapping.get(tester_level, 'AVERAGE')
     
     # Try to run agent directly (no HTTP needed)
     if AGENT_AVAILABLE:
@@ -307,35 +310,25 @@ def generate_test_results(url, test_date, device, browser, resolution, tester_le
         overall_score = base_score
     
     # Get selected flows from session
-    selected_flows = session.get('ux_flows', ['signup', 'login'])
-    custom_flows = session.get('custom_flows', [])
+    ux_flow = session.get('ux_flow', 'signup')
+    custom_objective = session.get('custom_objective', '')
     
-    # UX Flow results - start with selected standard flows
+    # UX Flow results
     ux_flows = []
     
-    if 'signup' in selected_flows:
+    if ux_flow == 'signup':
         ux_flows.append({
-            'scenario': 'Sign up flow',
+            'scenario': 'Standard Sign-up Flow',
             'expected': 'Smooth registration process',
             'actual': 'Working as expected',
             'status': 'pass'
         })
-    
-    if 'login' in selected_flows:
+    elif ux_flow == 'custom' and custom_objective:
         ux_flows.append({
-            'scenario': 'Login flow',
-            'expected': 'Quick authentication',
-            'actual': 'Minor delay (2s)' if device == 'Mobile' else 'Fast and responsive',
-            'status': 'warning' if device == 'Mobile' else 'pass'
-        })
-    
-    # Add custom flows with random status
-    for custom_flow in custom_flows:
-        ux_flows.append({
-            'scenario': custom_flow['name'],
-            'expected': custom_flow['description'],
-            'actual': random.choice(['Working correctly', 'Minor issues found', 'Needs improvement']),
-            'status': random.choice(['pass', 'pass', 'warning', 'fail'])
+            'scenario': 'Custom Testing Objective',
+            'expected': custom_objective,
+            'actual': 'Executing custom mission',
+            'status': 'pass'
         })
     
     # Responsiveness results
@@ -495,6 +488,8 @@ def process_agent_results(agent_data):
         'browser': report_info.get('browser', 'Unknown'),
         'resolution': report_info.get('resolution', 'Unknown'),
         'tester_level': level_mapping.get(tester_level, tester_level),
+        'tester_description': report_info.get('tester_description', ''),
+        'mission_goal': report_info.get('mission_goal', 'Standard Sign-up Flow'),
         'language': report_info.get('language', 'Unknown'),
         'overall_score': summary.get('overall_score', 0),
         'grade': summary.get('grade', 'F'),
