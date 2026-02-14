@@ -15,26 +15,36 @@ import queue
 import torch
 import torchvision.transforms as T
 from torchvision.transforms.functional import InterpolationMode
-from transformers import AutoTokenizer, AutoModel 
+from transformers import AutoTokenizer, AutoModel
 from smolagents import CodeAgent, Tool, Model
 from smolagents.models import ChatMessage, MessageRole
 from playwright.sync_api import sync_playwright
 from PIL import ImageFile
 from plyer import notification
-import cv2
-import numpy as np
+from dotenv import load_dotenv
 
+load_dotenv()
 
+try:
+    from clickup_integration import ClickUpClient, generate_ticket_description
+    CLICKUP_AVAILABLE = True
+except ImportError as e:
+    print(f"ClickUp integration not available: {e}")
+    CLICKUP_AVAILABLE = False
 
 ImageFile.LOAD_TRUNCATED_IMAGES = True
 
-OPENROUTER_API_KEY = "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"
-REASONER_MODEL_ID = "stepfun/step-3.5-flash:free"
+
+OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY")
+REASONER_MODEL_ID = os.getenv("REASONER_MODEL_ID", "stepfun/step-3.5-flash:free")
 DEFAULT_TARGET_URL = "https://home.deriv.com/dashboard/signup-email?residence=aw&utm_source="
 
 print("Initializing Local Vision Model (InternVL2-1B)...")
 device = "cuda:0" if torch.cuda.is_available() else "cpu"
 torch_dtype = torch.bfloat16 if torch.cuda.is_available() else torch.float32
+
+# Global tracking for fatal errors to trigger ClickUp tickets
+LAST_FATAL_ERROR = None
 
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
@@ -111,7 +121,12 @@ class PlaywrightBridge:
         self.device_name = device_name
         self.browser_type = browser_type.lower()
         self.resolution = resolution
-        self.record_video_dir = record_video_dir
+        
+        if not os.path.isabs(record_video_dir):
+            script_dir = os.path.dirname(os.path.abspath(__file__))
+            self.record_video_dir = os.path.abspath(os.path.join(script_dir, record_video_dir))
+        else:
+            self.record_video_dir = os.path.abspath(record_video_dir)
         
         if not os.path.isabs(extension_path):
             script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -145,19 +160,13 @@ class PlaywrightBridge:
             print(f"DEBUG: extension_path = {extension_path}")
             ext_dirs = []
             if os.path.exists(extension_path):
-                print(f"DEBUG: Extension directory exists: {extension_path}")
-                for entry in os.scandir(extension_path):
-                    if entry.is_dir():
-                        manifest_path = os.path.join(entry.path, "manifest.json")
-                        print(f"DEBUG: Checking {entry.name} for manifest.json...")
-                        if os.path.exists(manifest_path):
-                            abs_path = os.path.abspath(entry.path)
-                            ext_dirs.append(abs_path)
-                            print(f"✅ DEBUG: Found valid extension: {entry.name} at {abs_path}")
-                        else:
-                            print(f"❌ DEBUG: Skipping {entry.name} (no manifest.json found)")
-                    else:
-                        print(f"DEBUG: Skipping {entry.name} (not a directory)")
+                # Check root only (standard NopeCHA structure)
+                root_manifest = os.path.join(extension_path, "manifest.json")
+                if os.path.exists(root_manifest):
+                    ext_dirs.append(os.path.abspath(extension_path))
+                    print(f"✅ DEBUG: Found extension in ROOT: {extension_path}")
+                else:
+                    print(f"❌ DEBUG: No manifest.json found at root: {extension_path}")
             else:
                 print(f"❌ DEBUG: Extension directory does not exist: {extension_path}")
             
@@ -508,6 +517,8 @@ class IdentifyWebsiteTool(Tool):
             error_keywords = ["500 Internal Server Error", "502 Bad Gateway", "503 Service Unavailable", "504 Gateway Timeout", "Error 500", "Error 502", "Error 503"]
             for err in error_keywords:
                 if err in content_text:
+                    global LAST_FATAL_ERROR
+                    LAST_FATAL_ERROR = f"Server Error: {err}"
                     return f"FATAL ERROR DETECTED: Server responded with {err}. STOP IMMEDIATELY and send a desktop notification!"
             
             # Improved extraction script
@@ -776,180 +787,6 @@ class UpdateJsonReportTool(Tool):
             print(f"UpdateJsonReportTool error: {e}")
             return f"Error updating JSON: {e}"
 
-class FinalizeReportTool(Tool):
-    name = "finalize_report"
-    description = "Saves reports (Markdown and JSON)."
-    inputs = {}
-    output_type = "string"
-    def forward(self):
-        global REPORT_BUFFER, SCREENSHOT_LIST, REPORT_TIMESTAMP, CURRENT_RUN_DIR, CURRENT_PROFILE, MISSION_GOAL, CURRENT_URL, BRIDGE
-        
-        if CURRENT_RUN_DIR:
-            report_subdir = CURRENT_RUN_DIR
-        else:
-            reports_dir = os.path.join(ROOT_DIR, "reports")
-            timestamp = REPORT_TIMESTAMP or datetime.now().strftime("%Y%m%d_%H%M%S")
-            report_subdir = os.path.join(reports_dir, timestamp)
-            if not os.path.exists(report_subdir): os.makedirs(report_subdir)
-        
-        screenshots_dir = os.path.join(report_subdir, "screenshots")
-        if SCREENSHOT_LIST and not os.path.exists(screenshots_dir):
-            os.makedirs(screenshots_dir)
-        
-        updated_screenshots = []
-        for shot in SCREENSHOT_LIST:
-            if os.path.exists(shot['path']):
-                filename = os.path.basename(shot['path'])
-                new_path = os.path.join(screenshots_dir, filename)
-                
-                if shot.get('clicks'):
-                    try:
-                        img = cv2.imread(shot['path'])
-                        if img is not None:
-                            h_img, w_img = img.shape[:2]
-                            v_info = shot.get('viewport', {'width': 390, 'height': 844})
-                            scale_x = w_img / v_info['width']
-                            scale_y = h_img / v_info['height']
-                            
-                            overlay = img.copy()
-                            for (cx, cy) in shot['clicks']:
-                                sx, sy = int(cx * scale_x), int(cy * scale_y)
-                                r_outer = int(20 * scale_x)
-                                r_inner1 = int(10 * scale_x)
-                                r_inner2 = int(5 * scale_x)
-                                
-                                # Draw a glowing/pulsing effect (outer circle)
-                                cv2.circle(overlay, (sx, sy), r_outer, (0, 0, 255), -1)
-                                # Inner solid circle
-                                cv2.circle(img, (sx, sy), r_inner1, (255, 255, 255), max(1, int(2 * scale_x)))
-                                cv2.circle(img, (sx, sy), r_inner2, (0, 0, 255), -1)
-                            
-                            # Blend the overlay for a heatmap-like transparency
-                            alpha = 0.4
-                            img = cv2.addWeighted(overlay, alpha, img, 1 - alpha, 0)
-                            cv2.imwrite(shot['path'], img)
-                    except Exception:
-                        pass
-                if os.path.abspath(shot['path']) != os.path.abspath(new_path):
-                    import shutil
-                    try:
-                        shutil.copy2(shot['path'], new_path)
-                    except shutil.SameFileError:
-                        pass
-                        
-                shot['path'] = f"screenshots/{filename}" 
-                updated_screenshots.append(shot)
-        
-        if updated_screenshots:
-            screenshots_md = "\n\n## Screenshots\n\n"
-            for i, shot in enumerate(updated_screenshots, 1):
-                screenshots_md += f"### Screenshot {i}: {shot['focus']}\n"
-                screenshots_md += f"*Captured at: {shot['timestamp']}*\n\n"
-                screenshots_md += f"![{shot['focus']}]({shot['path']})\n\n"
-            REPORT_BUFFER.append(screenshots_md)
-        
-        md_content = "\n\n".join(REPORT_BUFFER)
-        
-        # --- SCORING LOGIC ---
-        try:
-            # 1. Parse Issues to calculate score
-            import re
-            score = 100
-            issues_section = re.search(r"## \d+\.\s*Issues.*?(?:Steps|Steps to Reproduce).*?\|(.*?)(?:##|$)", md_content, re.DOTALL | re.IGNORECASE)
-            
-            if issues_section:
-                # Find all rows in the table
-                rows = re.findall(r"\|\s*(ISS-\d+)\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|", issues_section.group(1))
-                if not rows:
-                     rows = re.findall(r"\|\s*(\w+-\d+)\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|", issues_section.group(1))
-                
-                for r in rows:
-                    if "---" in r[0]: continue
-                    severity = r[2].strip().lower()
-                    
-                    if "high" in severity:
-                        score -= 10
-                    elif "medium" in severity:
-                        score -= 5
-                    elif "low" in severity:
-                        score -= 2
-                    else:
-                        score -= 5 # Default for unknown severity
-            
-            # Clamp score
-            score = max(0, min(100, score))
-            
-            # 2. Calculate Grade
-            grade = "F"
-            if score >= 90: grade = "A"
-            elif score >= 80: grade = "B"
-            elif score >= 70: grade = "C"
-            elif score >= 60: grade = "D"
-            
-            # 3. Replace Placeholders (DEPRECATED: Agent generates this now)
-            # md_content = md_content.replace("[Overall Score 0-100]", str(score))
-            # md_content = md_content.replace("[Grade A-F]", grade)
-            
-            # print(f"✅ Calculated Score: {score}, Grade: {grade}")
-            
-        except Exception as e:
-            print(f"⚠️ Error calculating score: {e}")
-            # Fallback
-            # md_content = md_content.replace("[Overall Score 0-100]", "N/A")
-            # md_content = md_content.replace("[Grade A-F]", "N/A")
-        # ---------------------
-
-        md_path = os.path.join(report_subdir, "report.md")
-        with open(md_path, "w") as f: f.write(md_content)
-        
-        try:
-            import markdown2
-            from weasyprint import HTML, CSS
-            
-            html_content = markdown2.markdown(md_content, extras=["tables", "fenced-code-blocks", "code-friendly"])
-            
-            styled_html = f"""
-<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="UTF-8">
-    <style>
-        body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; 
-               max-width: 900px; margin: 40px auto; padding: 20px; line-height: 1.6; }}
-        h1 {{ color: #2c3e50; border-bottom: 3px solid #3498db; padding-bottom: 10px; page-break-after: avoid; }}
-        h2 {{ color: #34495e; margin-top: 30px; page-break-after: avoid; }}
-        h3 {{ color: #7f8c8d; page-break-after: avoid; }}
-        code {{ background: #f4f4f4; padding: 2px 6px; border-radius: 3px; font-size: 0.9em; }}
-        pre {{ background: #f4f4f4; padding: 15px; border-radius: 5px; overflow-x: auto; }}
-        img {{ max-width: 55%; height: auto; display: block; margin: 20px auto; border: 1px solid #ddd; box-shadow: 0 4px 8px rgba(0,0,0,0.1); border-radius: 4px; }}
-        table {{ border-collapse: collapse; width: 100%; margin: 20px 0; page-break-inside: avoid; }}
-        th, td {{ border: 1px solid #ddd; padding: 12px; text-align: left; }}
-        th {{ background-color: #3498db; color: white; }}
-        tr:nth-child(even) {{ background-color: #f2f2f2; }}
-        strong {{ color: #2c3e50; }}
-        ul, ol {{ margin: 10px 0; padding-left: 30px; }}
-        @page {{ margin: 2cm; }}
-    </style>
-</head>
-<body>
-    {html_content}
-</body>
-</html>
-"""
-            
-            pdf_path = os.path.join(report_subdir, "report.pdf")
-            HTML(string=styled_html, base_url=report_subdir).write_pdf(pdf_path)
-            print(f"✅ PDF report generated: {pdf_path}")
-            
-        except ImportError as e:
-            print(f"⚠️  PDF generation skipped (missing library): {e}")
-            print("   Install with: pip install weasyprint")
-        except Exception as e:
-            print(f"⚠️  PDF generation failed: {e}")
-        
-        return f"Report saved to {report_subdir}/"
-        return f"Report saved to {report_subdir}/"
-
 class InitializeReportTool(Tool):
     name = "initialize_report"
     description = "Initializes the report with the standard header and metadata. Call this AT THE START of your mission."
@@ -999,7 +836,7 @@ class StructureReportTool(Tool):
         if not REPORT_BUFFER:
             return "Error: No report content found. Did you write any checks with add_to_report?"
             
-        md_content = "\n".join(REPORT_BUFFER)
+        md_content = "\n\n".join(REPORT_BUFFER)
         print("Extracting structured data via Regex (StructureReportTool)...")
         
         extracted_data = {
@@ -1221,9 +1058,7 @@ class StructureReportTool(Tool):
             extracted_data['overall_assessment']['model_thoughts'] = model_thoughts
 
             # Save to JSON
-            report_subdir = os.path.join(CURRENT_RUN_DIR, "reports")
-            if not os.path.exists(report_subdir): os.makedirs(report_subdir)
-            json_path = os.path.join(report_subdir, "results.json")
+            json_path = os.path.join(CURRENT_RUN_DIR, "results.json")
             
             base_data = {}
             if os.path.exists(json_path):
@@ -1251,39 +1086,76 @@ class StructureReportTool(Tool):
 
 class FinalizeReportTool(Tool):
     name = "finalize_report"
-    description = "Saves the current markdown report to a file and generates a PDF. Does NOT generate JSON."
+    description = "Saves the current markdown report to a file and generates a PDF. Also processes screenshots."
     inputs = {}
     output_type = "string"
 
-    def forward(self, ):
-        global REPORT_BUFFER, SCREENSHOT_LIST, CURRENT_RUN_DIR
+    def forward(self):
+        global REPORT_BUFFER, SCREENSHOT_LIST, CURRENT_RUN_DIR, ROOT_DIR, LAST_FATAL_ERROR, CURRENT_URL
         
         if not REPORT_BUFFER:
             return "Report buffer is empty. Use add_to_report first."
             
-        report_subdir = os.path.join(CURRENT_RUN_DIR, "reports")
+        report_subdir = CURRENT_RUN_DIR 
         if not os.path.exists(report_subdir):
             os.makedirs(report_subdir)
             
-        md_path = os.path.join(report_subdir, "report.md")
-        md_content = "\n".join(REPORT_BUFFER)
+        screenshots_dir = os.path.join(report_subdir, "screenshots")
+        if not os.path.exists(screenshots_dir):
+            os.makedirs(screenshots_dir)
+            
+        updated_screenshots = []
+        import cv2
+        import shutil
         
-        # Inject screenshots into markdown
-        if SCREENSHOT_LIST:
-            md_content += "\n\n## Captured Evidence\n"
-            for i, shot in enumerate(SCREENSHOT_LIST):
-                # shot is a dict: {'path': ..., 'timestamp': ...}
-                shot_path = shot.get('path', '')
-                if not shot_path: continue
+        for shot in SCREENSHOT_LIST:
+            if os.path.exists(shot['path']):
+                filename = os.path.basename(shot['path'])
+                new_path = os.path.join(screenshots_dir, filename)
                 
-                # Assuming shot_path is already the final path within the run directory
-                # Make it relative to the report_subdir for markdown linking
-                try:
-                    rel_path = os.path.relpath(shot_path, report_subdir)
-                    md_content += f"![Screenshot {i+1}]({rel_path})\n"
-                except Exception as e:
-                    print(f"Warning: Could not link screenshot {shot_path}: {e}")
+                if shot.get('clicks'):
+                    try:
+                        img = cv2.imread(shot['path'])
+                        if img is not None:
+                            h_img, w_img = img.shape[:2]
+                            v_info = shot.get('viewport', {'width': 390, 'height': 844})
+                            scale_x = w_img / v_info['width']
+                            scale_y = h_img / v_info['height']
+                            
+                            overlay = img.copy()
+                            for (cx, cy) in shot['clicks']:
+                                sx, sy = int(cx * scale_x), int(cy * scale_y)
+                                r_outer = int(20 * scale_x)
+                                r_inner1 = int(10 * scale_x)
+                                r_inner2 = int(5 * scale_x)
+                                cv2.circle(overlay, (sx, sy), r_outer, (0, 0, 255), -1)
+                                cv2.circle(img, (sx, sy), r_inner1, (255, 255, 255), max(1, int(2 * scale_x)))
+                                cv2.circle(img, (sx, sy), r_inner2, (0, 0, 255), -1)
+                            
+                            alpha = 0.4
+                            img = cv2.addWeighted(overlay, alpha, img, 1 - alpha, 0)
+                            cv2.imwrite(shot['path'], img)
+                    except Exception:
+                        pass
+                        
+                if os.path.abspath(shot['path']) != os.path.abspath(new_path):
+                    try:
+                        shutil.copy2(shot['path'], new_path)
+                    except shutil.SameFileError:
+                        pass
+                
+                shot['path'] = f"screenshots/{filename}" 
+                updated_screenshots.append(shot)
+
+        md_content = "\n\n".join(REPORT_BUFFER)
         
+        if updated_screenshots:
+            md_content += "\n\n## Captured Evidence\n"
+            for i, shot in enumerate(updated_screenshots):
+                md_content += f"### {i+1}. {shot.get('focus', 'Observation')}\n"
+                md_content += f"![Screenshot {i+1}]({shot['path']})\n\n"
+        
+        md_path = os.path.join(report_subdir, "report.md")
         with open(md_path, "w") as f:
             f.write(md_content)
         
@@ -1293,7 +1165,6 @@ class FinalizeReportTool(Tool):
             import markdown
             
             html_content = markdown.markdown(md_content, extensions=['tables', 'fenced_code'])
-            
             styled_html = f"""
 <!DOCTYPE html>
 <html>
@@ -1329,7 +1200,51 @@ class FinalizeReportTool(Tool):
         except Exception as e:
             print(f"⚠️  PDF generation failed: {e}")
         
-        return "Report MD and PDF saved. NOW YOU MUST CALL `structure_report()` to generate the JSON data."
+        # --- CLICKUP INTEGRATION ---
+        clickup_status = ""
+        if CLICKUP_AVAILABLE and LAST_FATAL_ERROR:
+            try:
+                print(f"Relocated ClickUp: Creating ticket for fatal error: {LAST_FATAL_ERROR}")
+                client = ClickUpClient()
+                
+                # Get the latest screenshot for the ticket
+                screenshot_path = None
+                if SCREENSHOT_LIST:
+                    # Resolve path for ClickUp attachment
+                    last_shot = SCREENSHOT_LIST[-1]
+                    # If it was updated to follow 'screenshots/' relative path, we need the absolute one
+                    if last_shot['path'].startswith('screenshots/'):
+                         screenshot_path = os.path.join(CURRENT_RUN_DIR, last_shot['path'])
+                    else:
+                         screenshot_path = last_shot['path']
+
+                ticket_name = f"🐛 FATAL ERROR: {LAST_FATAL_ERROR} on {CURRENT_URL}"
+                description = generate_ticket_description(
+                    issue_summary=f"The agent encountered a fatal server error during testing: {LAST_FATAL_ERROR}",
+                    issue_type="Fatal Server Error",
+                    severity="High",
+                    context=f"Detected during automated UI rating mission at {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+                    url=CURRENT_URL
+                )
+                
+                ticket_url = client.create_task(
+                    name=ticket_name,
+                    description=description,
+                    priority=1, # Urgent
+                    tags=["automated-testing", "fatal-error", "severity-high"],
+                    screenshot_path=screenshot_path
+                )
+                
+                if ticket_url:
+                    clickup_status = f"\n\n[ClickUp Ticket Created]({ticket_url})"
+                    print(f"ClickUp Ticket Created: {ticket_url}")
+                else:
+                    clickup_status = "\n\n(ClickUp Task creation failed or in dry-run mode)"
+            except Exception as ce:
+                print(f"ClickUp Integration Error: {ce}")
+                clickup_status = f"\n\n(ClickUp Error: {ce})"
+
+        return f"Report MD and PDF saved. NOW YOU MUST CALL `structure_report()` to generate the JSON data.{clickup_status}"
 
 REPORT_BUFFER = []
 SCREENSHOT_LIST = []
@@ -1541,7 +1456,7 @@ def run_agent(profile_key, target_url=None, language='English', ux_requirements=
         
         root_results = os.path.join(ROOT_DIR, "results.json")
         with open(root_results, "w") as f:
-            json.dump(skeleton, f, indent=4)
+            json.dump(base_skeleton, f, indent=4)
             
     except Exception as e:
         print(f"Warning: Could not save initial results.json: {e}")
