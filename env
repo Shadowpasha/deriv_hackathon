@@ -1,0 +1,15 @@
+# ClickUp API Key
+# Get yours from: https://app.clickup.com/settings/apps
+CLICKUP_API_KEY=pk_306724006_GJN78TDE1CZIOL69XOTF4FJXXUC7IYA7
+# ClickUp List ID
+# Find this in the URL when viewing a ClickUp list
+# Example: https://app.clickup.com/123456/v/li/901234567
+# The list ID is: 901234567
+CLICKUP_LIST_ID=901816038670
+# Optional: Set to 'true' to test without making actual API calls
+CLICKUP_DRY_RUN=false
+
+# OpenRouter API key
+OPENROUTER_API_KEY = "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"
+# LLM MODEL ID
+REASONER_MODEL_ID = "stepfun/step-3.5-flash:free"
