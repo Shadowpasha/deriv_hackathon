@@ -701,19 +701,20 @@ class FinalizeReportTool(Tool):
         try:
             json_data = {}
             
-            issues_count = md_content.lower().count('issue') + md_content.lower().count('problem') + md_content.lower().count('bug')
-            recommendations_count = md_content.lower().count('recommend') + md_content.lower().count('should')
+            # Improve summary statistics calculation
+            # Actually find how many passes/fails are in tables or lists
+            passed_tests_count = md_content.lower().count('status | pass') + md_content.lower().count('| pass |') + md_content.lower().count(': pass')
+            failed_tests_count = md_content.lower().count('status | fail') + md_content.lower().count('| fail |') + md_content.lower().count(': fail')
+            warning_tests_count = md_content.lower().count('status | warning') + md_content.lower().count('| warning |') + md_content.lower().count(': warning')
             
-            positive_words = ['good', 'great', 'excellent', 'clear', 'easy', 'intuitive', 'smooth', 'works', 'functional']
-            negative_words = ['bad', 'poor', 'confusing', 'difficult', 'broken', 'missing', 'inconsistent', 'fails', 'error']
-            
-            positive_count = sum(md_content.lower().count(word) for word in positive_words)
-            negative_count = sum(md_content.lower().count(word) for word in negative_words)
-            
-            if positive_count + negative_count > 0:
-                score = int((positive_count / (positive_count + negative_count)) * 100)
+            # Heuristic for score if not explicitly present
+            if passed_tests_count + failed_tests_count > 0:
+                score = int((passed_tests_count / (passed_tests_count + failed_tests_count + (warning_tests_count * 0.5))) * 100)
             else:
                 score = 50
+            
+            # Cap score
+            score = max(0, min(100, score))
             
             if score >= 90: grade = 'A'
             elif score >= 80: grade = 'B'
@@ -723,10 +724,10 @@ class FinalizeReportTool(Tool):
             
             json_data['summary'] = {
                 'overall_score': score,
-                'total_tests': max(issues_count + recommendations_count, 1),
-                'passed_tests': positive_count,
-                'failed_tests': negative_count,
-                'warning_tests': recommendations_count,
+                'total_tests': passed_tests_count + failed_tests_count + warning_tests_count,
+                'passed_tests': passed_tests_count,
+                'failed_tests': failed_tests_count,
+                'warning_tests': warning_tests_count,
                 'grade': grade
             }
             
@@ -857,6 +858,14 @@ class FinalizeReportTool(Tool):
 
                 # Parse Issues (Critical only as requested)
                 if any(word in line_lower for word in ['issue', 'problem', 'bug', 'error', 'broken', 'fail', 'crash', '500', 'fatal']):
+                    # FILTER: Skip summary lines that just report counts
+                    if any(pattern in line_lower for pattern in ['failed tests:', 'total tests:', 'passed tests:', 'warning tests:']):
+                        continue
+                    
+                    # FILTER: Skip common report noise or non-issue lines
+                    if 'no critical bugs' in line_lower or 'all standard conventions followed' in line_lower:
+                        continue
+
                     severity = 'Medium'
                     if any(word in line_lower for word in ['critical', 'fatal', 'crash', '500']): severity = 'High'
                     
@@ -945,7 +954,7 @@ def signal_handler(sig, frame):
 signal.signal(signal.SIGINT, signal_handler)
 signal.signal(signal.SIGTERM, signal_handler)
 
-def run_agent(profile_key, target_url=None, language='English', ux_requirements=None, ui_requirements=None, device_name=None, browser_type=None, resolution=None):
+def run_agent(profile_key, target_url=None, language='English', ux_requirements=None, ui_requirements=None, device_name=None, browser_type=None, resolution=None, custom_mission=None):
     global CURRENT_PROFILE, REPORT_TIMESTAMP, CURRENT_RUN_DIR
     
     if not REPORT_TIMESTAMP:
@@ -989,15 +998,24 @@ def run_agent(profile_key, target_url=None, language='English', ux_requirements=
     ux_reqs_str = "\n".join([f"- {req}" for req in (ux_requirements or [])])
     ui_reqs_str = "\n".join([f"- {req}" for req in (ui_requirements or [])])
     
+    agent_type = "TESTING AGENT"
+    if custom_mission:
+        agent_type = "CUSTOM TESTING AGENT"
+        mission_goal = f"CUSTOM MISSION: {custom_mission}"
+    else:
+        agent_type = "SIGN-UP TESTING AGENT"
+        mission_goal = "MISSION: Complete the traditional Sign-up flow using the email method."
+
     user_request = (
         f"YOU ARE TESTING AS THE FOLLOWING USER PROFILE:\n{profile_info}\n\n"
-        "You are a SIGN-UP TESTING AGENT using a DOM-FIRST strategy with VISION backup.\n"
+        f"You are a {agent_type} using a DOM-FIRST strategy with VISION backup.\n"
         f"TARGET URL: {current_url}\n\n"
+        f"OBJECTIVE: {mission_goal}\n\n"
         "USER-SPECIFIED FOCUS AREAS (CRITICAL):\n"
-        f"UX FLOWS TO TEST:\n{ux_reqs_str or '- Sign-up flow (General)'}\n"
+        f"UX FLOWS TO TEST:\n{ux_reqs_str or '- Standard flow (General)'}\n"
         f"UI CONSISTENCY CHECKS:\n{ui_reqs_str or '- General UI Consistency'}\n\n"
         f"START YOUR REPORT WITH THIS EXACT HEADER:\n{report_header}\n\n"
-        "MISSION:\n"
+        "MISSION RULES:\n"
         "1. **ONE STEP AT A TIME**: Execute exactly ONE tool per turn.\n"
         "2. **DOM-FIRST STRATEGY (CRITICAL)**: ALWAYS call `identify_website()` FIRST on every screen. This gives you pixel coordinates for buttons and fields.\n"
         "3. **USE COORDINATES FROM DOM**: When clicking buttons or fields, ALWAYS use the exact pixel coordinates from `identify_website()` output.\n"
@@ -1009,7 +1027,11 @@ def run_agent(profile_key, target_url=None, language='English', ux_requirements=
         "   - **UI Consistency**: Note colors, typography, spacing, alignment, icons, branding consistency\n"
         "   - **Accessibility**: Check color contrast, text readability, keyboard navigation, focus states, ARIA labels\n"
         "   - **Interactions**: Document button feedback, form behavior, loading states, animations\n"
-        "   - **Responsiveness**: Test mobile layout, scaling, viewport adaptation\n"
+        "   - **Responsiveness**: Test mobile layout, scaling, viewport adaptation\n\n"
+        "9. **INCREMENTAL REPORTING (CRITICAL)**:\n"
+        "   - Call `add_to_report` frequently during the test to document findings as they happen.\n"
+        "   - **NO REDUNDANT HEADERS**: If you already added a section head (e.g., '## UI Consistency') in a previous turn, do NOT add it again. Just add new bullet points or observations.\n"
+        "   - **FINAL SUMMARY**: Only call `finalize_report` when you have either completed the mission or are definitively blocked from proceeding.\n"
         "   - **Issues**: Record any bugs, errors, missing features, or UX problems with severity (High/Medium/Low)\n"
         "8. **SUGGESTIONS vs ISSUES**: Put simple improvements (e.g., 'Make button bigger') in a 'Recommendations' section. Put actual errors/bugs in 'Issues'.\n"
         "9. **FATAL ERRORS**: If you see a 500/502/503 error, STOP testing. start writing the report.\n"

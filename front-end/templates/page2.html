@@ -526,19 +526,30 @@
 
                 <div class="checkbox-group">
                     <label class="checkbox-item checked">
-                        <input type="checkbox" name="ux_flow" value="signup" checked onclick="return false;">
-                        <span class="checkbox-label">Sign up flow (Required)</span>
+                        <input type="checkbox" name="ux_flow" value="signup" checked>
+                        <span class="checkbox-label">Standard Sign-up Flow</span>
                     </label>
 
-                    <label class="checkbox-item disabled" title="Coming soon">
-                        <input type="checkbox" name="ux_flow" value="login" disabled>
-                        <span class="checkbox-label">Login flow (Coming soon)</span>
+                    <label class="checkbox-item">
+                        <input type="checkbox" name="ux_flow" value="custom" id="customObjectiveToggle">
+                        <span class="checkbox-label">Custom Testing Objective</span>
                     </label>
 
                     <label class="checkbox-item">
                         <input type="checkbox" id="customFlowToggle">
-                        <span class="checkbox-label">Add Custom Flow</span>
+                        <span class="checkbox-label">Add Detailed Flows</span>
                     </label>
+                </div>
+
+                <!-- Custom Objective Container -->
+                <div class="custom-objective-container" id="customObjectiveContainer"
+                    style="display: none; margin-top: 24px;">
+                    <div class="flow-input-group">
+                        <label class="flow-label">Your Custom Objective</label>
+                        <textarea name="custom_objective" class="flow-input"
+                            placeholder="Describe what the agent should do (e.g., 'Find the pricing page and verify the Pro plan details', 'Test the search functionality', etc.)"
+                            style="min-height: 100px; resize: vertical;"></textarea>
+                    </div>
                 </div>
 
                 <!-- Custom Flows Container -->
@@ -619,6 +630,22 @@
             updateCheckedClass();
             checkbox.addEventListener('change', updateCheckedClass);
         });
+
+        // Custom Objective Toggle
+        const customObjectiveToggle = document.getElementById('customObjectiveToggle');
+        const customObjectiveContainer = document.getElementById('customObjectiveContainer');
+
+        if (customObjectiveToggle) {
+            customObjectiveToggle.addEventListener('change', function () {
+                if (this.checked) {
+                    customObjectiveContainer.style.display = 'block';
+                    customObjectiveContainer.classList.add('active');
+                } else {
+                    customObjectiveContainer.style.display = 'none';
+                    customObjectiveContainer.classList.remove('active');
+                }
+            });
+        }
 
         // UX Flow Custom Flows Management - Enhanced Logic
         const customFlowToggle = document.getElementById('customFlowToggle');
