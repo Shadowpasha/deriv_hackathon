@@ -134,20 +134,58 @@ class PlaywrightBridge:
             else:
                 browser_engine = p.chromium
 
-            launch_args = []
-            if browser_engine == p.chromium:
-                launch_args.extend([
-                    "--no-sandbox", 
-                    "--disable-setuid-sandbox",
-                    f"--disable-extensions-except={extension_path}",
-                    f"--load-extension={extension_path}",
-                    "--disable-dev-shm-usage",
-                ])
+            launch_args = [
+                "--disable-blink-features=AutomationControlled",
+                "--no-sandbox",
+                "--disable-setuid-sandbox",
+                "--disable-dev-shm-usage",
+                "--use-gl=desktop", # Helps sometimes with rendering checks
+            ]
             
-            device_config = {}
+            print(f"DEBUG: extension_path = {extension_path}")
+            ext_dirs = []
+            if os.path.exists(extension_path):
+                print(f"DEBUG: Extension directory exists: {extension_path}")
+                for entry in os.scandir(extension_path):
+                    if entry.is_dir():
+                        manifest_path = os.path.join(entry.path, "manifest.json")
+                        print(f"DEBUG: Checking {entry.name} for manifest.json...")
+                        if os.path.exists(manifest_path):
+                            abs_path = os.path.abspath(entry.path)
+                            ext_dirs.append(abs_path)
+                            print(f"✅ DEBUG: Found valid extension: {entry.name} at {abs_path}")
+                        else:
+                            print(f"❌ DEBUG: Skipping {entry.name} (no manifest.json found)")
+                    else:
+                        print(f"DEBUG: Skipping {entry.name} (not a directory)")
+            else:
+                print(f"❌ DEBUG: Extension directory does not exist: {extension_path}")
+            
+            if ext_dirs:
+                ext_str = ",".join(ext_dirs)
+                print(f"\n{'='*80}")
+                print(f"🔌 LOADING {len(ext_dirs)} EXTENSION(S):")
+                for ext in ext_dirs:
+                    print(f"   - {os.path.basename(ext)}")
+                print(f"{'='*80}\n")
+                launch_args.extend([
+                        f"--disable-extensions-except={ext_str}",
+                        f"--load-extension={ext_str}",
+                    ])
+            else:
+                print(f"⚠️  WARNING: No valid extensions found in {extension_path}")
+            
+            device_config = {
+                "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36", # Real UA
+                "viewport": {"width": 1280, "height": 800},
+                "device_scale_factor": 1,
+                "is_mobile": False,
+                "has_touch": False,
+            }
+
             if self.device_name in p.devices:
                 device_config = p.devices[self.device_name].copy()
-            elif self.device_name == "iOS":
+            elif self.device_name in ["iOS", "Mobile"]:
                 device_config = p.devices["iPhone 12"].copy()
             elif self.device_name == "Android":
                 device_config = p.devices["Pixel 5"].copy()
@@ -156,6 +194,10 @@ class PlaywrightBridge:
                 try:
                     w, h = map(int, self.resolution.split("x"))
                     device_config["viewport"] = {"width": w, "height": h}
+                    # If viewport is small, ensure mobile flags are set if not already
+                    if w < 768:
+                        device_config["is_mobile"] = device_config.get("is_mobile", True)
+                        device_config["has_touch"] = device_config.get("has_touch", True)
                 except:
                     pass
 
@@ -169,6 +211,7 @@ class PlaywrightBridge:
             context = browser_engine.launch_persistent_context(
                 user_data_dir,
                 headless=False,
+                chromium_sandbox=False,  # Required for extensions to load
                 args=launch_args,
                 record_video_dir=self.record_video_dir,
                 **device_config
@@ -223,7 +266,15 @@ class PlaywrightBridge:
                 setTimeout(() => dot.remove(), 500);
             }, true);
             """
+            # Bot evasion script
+            stealth_js = """
+            Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+            Object.defineProperty(navigator, 'languages', { get: () => ['en-US', 'en'] });
+            Object.defineProperty(navigator, 'plugins', { get: () => [1, 2, 3, 4, 5] });
+            """
+            
             try:
+                page.add_init_script(stealth_js)
                 page.add_init_script(click_vis_js)
                 page.goto(self.target_url, timeout=45000)
                 page.wait_for_load_state("load", timeout=20000)
@@ -233,6 +284,9 @@ class PlaywrightBridge:
             time.sleep(5)
             
             self.page = page
+            # Native popup blocker: close any popups immediately
+            page.on("popup", lambda p: p.close())
+            
             self.viewport_size = page.viewport_size or {"width": 390, "height": 844}
             self.initialized.set()
 
@@ -273,61 +327,9 @@ REPORT_TEMPLATE_MD = """
 - **Tester Profile**: {profile_name} ({profile_level})
 - **Tester Persona**: {profile_desc}
 - **Testing Objective**: {mission_goal}
-- **Language**: English
+- **Language**: {language}
 
-## 2. Test Results Summary
-- **Overall Score**: [Overall Score 0-100]
-- **Grade**: [Grade A-F]
-- **Passed Tests**: [Number of passed tests]
-- **Failed Tests**: [Number of failed tests]
-- **Warning Tests**: [Number of warning tests]
-- **Total Tests**: [Total number of tests]
 
-## 3. UX Flow & Usability
-| Scenario | Expected Behavior | Actual Behavior | Status |
-|----------|-------------------|-----------------|--------|
-| Sign up flow | Registration | ... | Pass/Fail/Warning |
-| [Custom Flow] | ... | ... | Pass/Fail |
-
-## 4. Responsiveness
-| Device | Scale (%) | Issues |
-|--------|-----------|--------|
-| Mobile (iPhone 12) | ... | ... |
-
-## 5. UI Consistency Checklist
-| Item | Status | Notes |
-|------|--------|-------|
-| Color usage matches design | Pass/Fail | |
-| Typography consistent | Pass/Fail | |
-| Spacing & alignment correct | Pass/Fail | |
-| Icons & imagery consistent | Pass/Fail | |
-| Branding applied correctly | Pass/Fail | |
-
-## 6. Accessibility
-- [ ] Color contrast acceptable (WCAG AA): Pass/Fail
-- [ ] Text readable at 200% zoom: Pass/Fail
-- [ ] Keyboard navigation works: Pass/Fail
-- [ ] Focus states visible: Pass/Fail
-- [ ] Screen reader labels present: Pass/Fail
-
-## 7. Interaction & Feedback
-| Element | Expected | Result |
-|---------|----------|----------|
-| Buttons | Hover/Active/Disabled | Pass/Fail |
-| Forms | Validation & errors | Pass/Fail |
-| Loaders | Clear indicators | Pass/Fail |
-| Animations | Smooth & meaningful | Pass/Fail |
-
-## 8. Issues & Defects
-| ID | Type | Severity | Description | Steps |
-|----|------|----------|-------------|-------|
-| UX-01 | UX/UI/Accessibility | High/Medium/Low | ... | ... |
-
-## 9. Overall Assessment
-- **UI Quality**: [1-5] Stars
-- **UX Quality**: [1-5] Stars
-- **General Observations**: ...
-- **Recommendations**: 1. ..., 2. ..., ...
 """
 
 
@@ -384,12 +386,22 @@ def local_vision_request(prompt, image_bytes):
     
     pixel_values = load_image_internvl(image).to(torch_dtype).to(device)
     
-    question = f"<image>\nDescribe this mobile screen in detail, focusing on: {prompt}"
+    question = (
+        f"<image>\n"
+        f"Act as a highly critical UI/UX Quality Assurance auditor. Analyze this mobile screen with a 'zero-tolerance' for visual flaws.\n"
+        f"Focus specifically on: {prompt}\n\n"
+        f"CRITICAL CHECKS:\n"
+        f"1. **Floating Elements**: Look for text or icons that seem 'lost' or floating outside of their containers/buttons.\n"
+        f"2. **Alignment & Spacing**: Identify any components that are slightly misaligned, overlapping, or have inconsistent padding.\n"
+        f"3. **Artifacts**: Point out any 'weird' looking buttons, broken textures, or text that appears where it shouldn't.\n"
+        f"4. **Visual Hierarchy**: Note if any important information is being overshadowed by less important elements.\n\n"
+        f"Be brutally honest and specific about any visual inconsistencies you find."
+    )
     generation_config = dict(max_new_tokens=512, do_sample=False)
     
     try:
         response = vision_model.chat(vision_tokenizer, pixel_values, question, generation_config)
-        return f"Visual Analysis: {response}"
+        return f"Crirical Visual Analysis: {response}"
     except Exception as e:
         return f"LOCAL VISION ERROR: {str(e)}"
 
@@ -486,7 +498,7 @@ class ScrollTool(Tool):
 
 class IdentifyWebsiteTool(Tool):
     name = "identify_website"
-    description = "Extracts coordinates from live DOM."
+    description = "Extracts comprehensive coordinates and semantic info from the live DOM (buttons, links, fields, headings)."
     inputs = {}
     output_type = "string"
     def forward(self):
@@ -498,19 +510,72 @@ class IdentifyWebsiteTool(Tool):
                 if err in content_text:
                     return f"FATAL ERROR DETECTED: Server responded with {err}. STOP IMMEDIATELY and send a desktop notification!"
             
-            btns = page.query_selector_all('button, a, [role="button"]')
-            res = "Buttons Found:\n"
-            for b in btns[:20]:
-                txt = (b.inner_text() or "Button").strip()
-                box = b.bounding_box()
-                if box: res += f"- {txt}: ({int(box['x']+box['width']/2)}, {int(box['y']+box['height']/2)})\n"
-            fields = page.query_selector_all('input, textarea')
-            res += "\nFields Found:\n"
-            for f in fields[:20]:
-                name = f.get_attribute('name') or f.get_attribute('id') or f.get_attribute('placeholder') or "Field"
-                box = f.bounding_box()
-                if box: res += f"- {name}: ({int(box['x']+box['width']/2)}, {int(box['y']+box['height']/2)})\n"
-            return res
+            # Improved extraction script
+            extract_script = """
+            () => {
+                const results = [];
+                const searchTags = ['button', 'a', 'input', 'textarea', 'select', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', '[role="button"]', '[role="link"]'];
+                
+                const elements = document.querySelectorAll(searchTags.join(','));
+                
+                elements.forEach(el => {
+                    const rect = el.getBoundingClientRect();
+                    // Basic visibility check
+                    if (rect.width > 0 && rect.height > 0 && window.getComputedStyle(el).visibility !== 'hidden' && el.offsetParent !== null) {
+                        const tag = el.tagName.toLowerCase();
+                        const role = el.getAttribute('role') || "";
+                        const type = el.getAttribute('type') || "";
+                        
+                        let text = "";
+                        if (tag === 'input' && (type === 'submit' || type === 'button')) text = el.value;
+                        else text = el.innerText || el.getAttribute('placeholder') || el.getAttribute('aria-label') || el.getAttribute('title') || el.value || "";
+                        
+                        text = text.trim().substring(0, 50); // Cap text length
+                        
+                        results.append({
+                            tag,
+                            text,
+                            role,
+                            x: Math.round(rect.left + rect.width / 2),
+                            y: Math.round(rect.top + rect.height / 2)
+                        });
+                    }
+                });
+                return results;
+            }
+            """
+            try:
+                # Use a slightly more robust version of results.append for older JS environments if needed, 
+                # but results.push is standard. Let's fix append to push.
+                extract_script = extract_script.replace('.append(', '.push(')
+                
+                dom_elements = page.evaluate(extract_script)
+                
+                if not dom_elements:
+                    return "No significant interactive elements or structure found via DOM extraction."
+                
+                res = "DOM Analysis Results:\n\n"
+                
+                # Group by category for readability
+                headings = [e for e in dom_elements if e['tag'].startswith('h')]
+                interactives = [e for e in dom_elements if not e['tag'].startswith('h')]
+                
+                if headings:
+                    res += "PAGE STRUCTURE:\n"
+                    for h in headings:
+                        res += f"- [{h['tag']}] {h['text']} at ({h['x']}, {h['y']})\n"
+                    res += "\n"
+                
+                if interactives:
+                    res += "INTERACTIVE ELEMENTS:\n"
+                    for i in interactives[:40]: # Show more elements now
+                        role_str = f" [{i['role']}]" if i['role'] else ""
+                        res += f"- {i['tag']}{role_str}: \"{i['text']}\" at ({i['x']}, {i['y']})\n"
+                
+                return res
+            except Exception as e:
+                return f"Error during DOM extraction: {e}"
+        
         return BRIDGE.run_command(extract_info)
 
 TEMP_MAIL_SESSION = {
@@ -592,9 +657,30 @@ class TempMailTool(Tool):
         except Exception as e:
             return f"Mail.tm Error: {str(e)}"
 
+class FollowVerificationLinkTool(Tool):
+    name = "follow_verification_link"
+    description = "Opens a verification link in a new tab, waits for it to load, then closes it to return to the original page."
+    inputs = {"url": {"type": "string", "description": "The verification URL to visit."}}
+    output_type = "string"
+
+    def forward(self, url: str):
+        def verify_link(page, verify_url):
+            new_page = page.context.new_page()
+            try:
+                new_page.goto(verify_url, wait_until="networkidle", timeout=60000)
+                time.sleep(5) # Brief wait for any redirects or state updates
+                new_page.close()
+                return f"Verification link {verify_url} visited and tab closed."
+            except Exception as e:
+                try: new_page.close()
+                except: pass
+                return f"Error during verification: {str(e)}"
+        
+        return BRIDGE.run_command(verify_link, url)
+
 class DesktopNotificationTool(Tool):
     name = "send_desktop_notification"
-    description = "Sends a desktop notification."
+    description = "Sends a desktop notification and a WhatsApp message via CallMeBot."
     inputs = {
         "title": {"type": "string", "description": "Title of the notification"},
         "message": {"type": "string", "description": "Message body"}
@@ -602,13 +688,33 @@ class DesktopNotificationTool(Tool):
     output_type = "string"
     def forward(self, title, message):
         try:
-            notification.notify(
-                title=title,
-                message=message,
-                app_name="QB Bot",
-                timeout=10
-            )
-            return "Notification sent."
+            # Desktop Notification
+            try:
+                notification.notify(
+                    title=title,
+                    message=message,
+                    app_name="QB Bot",
+                    timeout=10
+                )
+                desktop_status = "Desktop sent."
+            except Exception as de:
+                desktop_status = f"Desktop failed: {de}"
+
+            # WhatsApp Notification
+            try:
+                import requests as req
+                params = {
+                    "phone": "60182360513",
+                    "text": f"*{title}*\n{message}",
+                    "apikey": "2174324"
+                }
+                wa_resp = req.get("https://api.callmebot.com/whatsapp.php", params=params, timeout=10)
+                wa_resp.raise_for_status()
+                whatsapp_status = "WhatsApp sent."
+            except Exception as we:
+                whatsapp_status = f"WhatsApp failed: {we}"
+
+            return f"Notification Result: {desktop_status}, {whatsapp_status}"
         except Exception as e:
             return f"Notification failed: {e}"
 
@@ -722,9 +828,8 @@ class FinalizeReportTool(Tool):
                             alpha = 0.4
                             img = cv2.addWeighted(overlay, alpha, img, 1 - alpha, 0)
                             cv2.imwrite(shot['path'], img)
-                    except Exception as e:
-                        print(f"Warning: Failed to add heatmap to {shot['path']}: {e}")
-
+                    except Exception:
+                        pass
                 if os.path.abspath(shot['path']) != os.path.abspath(new_path):
                     import shutil
                     try:
@@ -744,6 +849,56 @@ class FinalizeReportTool(Tool):
             REPORT_BUFFER.append(screenshots_md)
         
         md_content = "\n\n".join(REPORT_BUFFER)
+        
+        # --- SCORING LOGIC ---
+        try:
+            # 1. Parse Issues to calculate score
+            import re
+            score = 100
+            issues_section = re.search(r"## \d+\.\s*Issues.*?(?:Steps|Steps to Reproduce).*?\|(.*?)(?:##|$)", md_content, re.DOTALL | re.IGNORECASE)
+            
+            if issues_section:
+                # Find all rows in the table
+                rows = re.findall(r"\|\s*(ISS-\d+)\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|", issues_section.group(1))
+                if not rows:
+                     rows = re.findall(r"\|\s*(\w+-\d+)\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|", issues_section.group(1))
+                
+                for r in rows:
+                    if "---" in r[0]: continue
+                    severity = r[2].strip().lower()
+                    
+                    if "high" in severity:
+                        score -= 10
+                    elif "medium" in severity:
+                        score -= 5
+                    elif "low" in severity:
+                        score -= 2
+                    else:
+                        score -= 5 # Default for unknown severity
+            
+            # Clamp score
+            score = max(0, min(100, score))
+            
+            # 2. Calculate Grade
+            grade = "F"
+            if score >= 90: grade = "A"
+            elif score >= 80: grade = "B"
+            elif score >= 70: grade = "C"
+            elif score >= 60: grade = "D"
+            
+            # 3. Replace Placeholders (DEPRECATED: Agent generates this now)
+            # md_content = md_content.replace("[Overall Score 0-100]", str(score))
+            # md_content = md_content.replace("[Grade A-F]", grade)
+            
+            # print(f"✅ Calculated Score: {score}, Grade: {grade}")
+            
+        except Exception as e:
+            print(f"⚠️ Error calculating score: {e}")
+            # Fallback
+            # md_content = md_content.replace("[Overall Score 0-100]", "N/A")
+            # md_content = md_content.replace("[Grade A-F]", "N/A")
+        # ---------------------
+
         md_path = os.path.join(report_subdir, "report.md")
         with open(md_path, "w") as f: f.write(md_content)
         
@@ -792,302 +947,282 @@ class FinalizeReportTool(Tool):
         except Exception as e:
             print(f"⚠️  PDF generation failed: {e}")
         
+        return f"Report saved to {report_subdir}/"
+        return f"Report saved to {report_subdir}/"
+
+class InitializeReportTool(Tool):
+    name = "initialize_report"
+    description = "Initializes the report with the standard header and metadata. Call this AT THE START of your mission."
+    inputs = {}
+    output_type = "string"
+
+    def forward(self):
+        global REPORT_BUFFER, CURRENT_PROFILE, MISSION_GOAL, CURRENT_URL, BRIDGE, REPORT_TEMPLATE_MD
+        
+        if len(REPORT_BUFFER) > 0:
+            return "Report already initialized or contains data."
+            
+        # Gather metadata
+        device_name = BRIDGE.device_name if BRIDGE else "Unknown"
+        viewport = f"{BRIDGE.viewport_size['width']}x{BRIDGE.viewport_size['height']}" if BRIDGE else "Unknown"
+        browser = BRIDGE.browser_type if BRIDGE else "Unknown"
+        
+        profile_name = CURRENT_PROFILE.get('name', 'Unknown') if CURRENT_PROFILE else "Unknown"
+        profile_level = CURRENT_PROFILE.get('tech_level', 'Unknown') if CURRENT_PROFILE else "Unknown"
+        profile_desc = CURRENT_PROFILE.get('description', 'Unknown') if CURRENT_PROFILE else "Unknown"
+        
+        header = REPORT_TEMPLATE_MD.format(
+            url=CURRENT_URL,
+            date=datetime.now().strftime("%Y-%m-%d"),
+            device_name=device_name,
+            viewport=viewport,
+            browser_info=browser,
+            profile_name=profile_name,
+            profile_level=profile_level,
+            profile_desc=profile_desc,
+            mission_goal=MISSION_GOAL
+        )
+        
+        REPORT_BUFFER.append(header)
+        return "Report initialized with standard header."
+
+class StructureReportTool(Tool):
+    name = "structure_report"
+    description = "Converts the finalized Markdown report into structured JSON data using Regex parsing. Call this IMMEDIATELY after finalize_report."
+    inputs = {}
+    output_type = "string"
+
+    def forward(self):
+        global REPORT_BUFFER, CURRENT_PROFILE, MISSION_GOAL, CURRENT_RUN_DIR, ROOT_DIR
+        import re
+        
+        if not REPORT_BUFFER:
+            return "Error: No report content found. Did you write any checks with add_to_report?"
+            
+        md_content = "\n".join(REPORT_BUFFER)
+        print("Extracting structured data via Regex (StructureReportTool)...")
+        
+        extracted_data = {
+            "summary": {"overall_score": 0, "grade": "N/A"},
+            "report_info": {},
+            "ux_flows": [],
+            "ui_consistency": [],
+            "accessibility": [],
+            "responsiveness": [],
+            "issues": [],
+            "recommendations": [],
+            "interactions": [],
+            "overall_assessment": {"ui_quality": 0, "ux_quality": 0, "model_thoughts": ""}
+        }
+        
         try:
-            json_data = {}
+            # 1. SUMMARY
+            # Try specific header first
+            score_match = re.search(r"\*\*Overall Score\*\*:\s*(\d+)", md_content)
+            grade_match = re.search(r"\*\*Grade\*\*:\s*([A-F])", md_content)
+            if score_match: extracted_data["summary"]["overall_score"] = int(score_match.group(1))
+            if grade_match: extracted_data["summary"]["grade"] = grade_match.group(1)
             
-            # Global variables already declared at top
-            
-            json_data['report_info'] = {
-                'url': CURRENT_URL,
-                'test_date': datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                'environment': BRIDGE.device_name if BRIDGE else "Desktop",
-                'browser': BRIDGE.browser_type if BRIDGE else "Chrome",
-                'resolution': f"{BRIDGE.viewport_size['width']}x{BRIDGE.viewport_size['height']}" if BRIDGE else "1280x800",
-                'tester_profile': CURRENT_PROFILE['name'] if CURRENT_PROFILE else "Average",
-                'tester_description': CURRENT_PROFILE['description'] if CURRENT_PROFILE else "",
-                'mission_goal': MISSION_GOAL,
-                'language': 'English'
-            }
-            
-            lines = md_content.split('\n')
-            
-            # Map of (scenario, item) -> status to avoid overcounting duplicates
-            unique_results = {}
-            
-            current_scenario = "General"
-            for line in lines:
-                clean_line = line.strip()
-                if clean_line.startswith('#'):
-                    current_scenario = clean_line.lstrip('# ').strip()
-                    continue
-                
-                line_lower = line.lower()
-                if '|' in line and any(status in line_lower for status in ['pass', 'fail', 'warning', 'error']):
-                    # Likely a table row with status
-                    parts = [p.strip() for p in line.split('|') if p.strip()]
-                    if len(parts) >= 2:
-                        # Find status column
-                        status = "Pass"
-                        status_found = False
-                        for p in parts:
-                            pl = p.lower()
-                            if pl == 'pass': status = 'Pass'; status_found = True; break
-                            if pl == 'fail' or pl == 'error': status = 'Fail'; status_found = True; break
-                            if pl == 'warning': status = 'Warning'; status_found = True; break
-                        
-                        if not status_found: continue
-                        
-                        item = parts[0]
-                        # Use a simple key. We skip common headers
-                        if item.lower() not in ['item', 'scenario', 'element', '---', 'status', 'result']:
-                            unique_results[(current_scenario, item)] = status
+            # Fallback for score if missing or 0 (often agent puts it at the end)
+            if not score_match:
+                alt_score = re.search(r"Score.*?:.*?(\d+)/100", md_content, re.IGNORECASE)
+                if not alt_score:
+                    alt_score = re.search(r"Score.*?:.*?(\d+)/10", md_content, re.IGNORECASE)
+                    if alt_score: extracted_data["summary"]["overall_score"] = int(alt_score.group(1)) * 10
+                else:
+                    extracted_data["summary"]["overall_score"] = int(alt_score.group(1))
 
-            passed_tests_count = sum(1 for s in unique_results.values() if s == 'Pass')
-            failed_tests_count = sum(1 for s in unique_results.values() if s == 'Fail')
-            warning_tests_count = sum(1 for s in unique_results.values() if s == 'Warning')
+            # 1.5. REPORT INFO (Header section)
+            # Extract metadata from "## 1. Report Information"
+            report_info = {}
+            url_match = re.search(r"\*\*URL\*\*:\s*(.+)", md_content)
+            if url_match: report_info["url"] = url_match.group(1).strip()
             
-            total_tests = len(unique_results)
+            date_match = re.search(r"\*\*Test Date\*\*:\s*(.+)", md_content)
+            if date_match: report_info["test_date"] = date_match.group(1).strip()
             
-            # Heuristic for score
-            if total_tests > 0:
-                score = int((passed_tests_count / (total_tests)) * 100)
-            else:
-                score = 50
+            env_match = re.search(r"\*\*Environment\*\*:\s*(.+)", md_content)
+            if env_match: report_info["environment"] = env_match.group(1).strip()
             
-            score = max(0, min(100, score))
+            res_match = re.search(r"\*\*Resolution\*\*:\s*(.+)", md_content)
+            if res_match: report_info["resolution"] = res_match.group(1).strip()
             
-            if score >= 90: grade = 'A'
-            elif score >= 80: grade = 'B'
-            elif score >= 70: grade = 'C'
-            elif score >= 60: grade = 'D'
-            else: grade = 'F'
+            browser_match = re.search(r"\*\*Browser\*\*:\s*(.+)", md_content)
+            if browser_match: report_info["browser"] = browser_match.group(1).strip()
             
-            json_data['summary'] = {
-                'overall_score': score,
-                'total_tests': total_tests,
-                'passed_tests': passed_tests_count,
-                'failed_tests': failed_tests_count,
-                'warning_tests': warning_tests_count,
-                'grade': grade
-            }
-            recommendations_count = warning_tests_count
+            profile_match = re.search(r"\*\*Tester Profile\*\*:\s*(.+)", md_content)
+            if profile_match: report_info["tester_profile"] = profile_match.group(1).strip()
             
-            ux_flows = []
-            if MISSION_GOAL and MISSION_GOAL != "Standard Sign-up Flow":
-                ux_flows.append({
-                    'scenario': MISSION_GOAL,
-                    'expected': 'Specific behavioral objective met',
-                    'actual': 'Mission completed' if 'complet' in md_content.lower() or 'finish' in md_content.lower() else 'Partial completion / Obstacles found',
-                    'status': 'Pass' if score > 60 else 'Fail'
-                })
+            persona_match = re.search(r"\*\*Tester Persona\*\*:\s*(.+)", md_content)
+            if persona_match: report_info["tester_description"] = persona_match.group(1).strip()
             
-            if 'sign-up' in md_content.lower() or 'signup' in md_content.lower():
-                ux_flows.append({
-                    'scenario': 'Email Sign-up Flow',
-                    'expected': 'User can complete registration via email',
-                    'actual': 'Flow completed' if 'complet' in md_content.lower() else 'Issues found',
-                    'status': 'Pass' if score > 60 else 'Fail'
-                })
-            json_data['ux_flows'] = ux_flows
+            goal_match = re.search(r"\*\*Testing Objective\*\*:\s*(.+)", md_content)
+            if goal_match: report_info["mission_goal"] = goal_match.group(1).strip()
             
-            ui_consistency = []
-            consistency_items = ['color', 'typography', 'spacing', 'alignment', 'icons', 'branding']
-            for item in consistency_items:
-                if item in md_content.lower():
-                    status = 'Pass' if any(pos in md_content.lower() for pos in ['consistent', 'good', 'clear']) else 'Fail'
-                    ui_consistency.append({
-                        'item': item.capitalize(),
-                        'status': status,
-                        'notes': f'Mentioned in report'
+            lang_match = re.search(r"\*\*Language\*\*:\s*(.+)", md_content)
+            if lang_match: report_info["language"] = lang_match.group(1).strip()
+            
+            extracted_data["report_info"] = report_info
+
+            # 2. UX FLOWS (Table)
+            # Find table under "## 3. UX Flow"
+            ux_section = re.search(r"## 3\. UX Flow.*?\|\s*Status\s*\|(.*?)(?:##|$)", md_content, re.DOTALL)
+            if ux_section:
+                rows = re.findall(r"\|\s*(.*?)\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|", ux_section.group(1))
+                for r in rows:
+                    if "..." in r[0] or "Scenario" in r[0] or "---" in r[0]: continue # Skip placeholders and headers
+                    extracted_data["ux_flows"].append({
+                        "scenario": r[0].strip(),
+                        "expected": r[1].strip(),
+                        "actual": r[2].strip(),
+                        "status": r[3].strip()
                     })
-            json_data['ui_consistency'] = ui_consistency
-            
-            accessibility = []
-            accessibility_checks = [
-                ('color contrast', 'WCAG AA'),
-                ('text readable', '200% zoom'),
-                ('keyboard navigation', 'Tab support'),
-                ('focus states', 'Visible focus'),
-                ('screen reader', 'ARIA labels')
-            ]
-            for check, desc in accessibility_checks:
-                if check.replace(' ', '') in md_content.lower().replace(' ', ''):
-                    result = True if 'good' in md_content.lower() or 'clear' in md_content.lower() else False
-                    accessibility.append({
-                        'item': desc,
-                        'checked': result
+
+            # 4. RESPONSIVENESS (Table)
+            # Table: | Device | Scale/Status | Issues |  OR just | Device | Score% |
+            # We'll support a generic 2+ column table specifically under ## 4. Responsiveness
+            resp_section = re.search(r"## 4\.\s*Responsiveness.*?\|(.*?)(?:##|$)", md_content, re.DOTALL | re.IGNORECASE)
+            if resp_section:
+                # Try to capture | Device | Percentage | ...
+                rows = re.findall(r"\|\s*(.*?)\s*\|\s*(\d+(?:\.\d+)?%?)\s*\|", resp_section.group(1))
+                if rows:
+                    for r in rows:
+                        if "---" in r[0] or "Device" in r[0]: continue
+                        device = r[0].strip()
+                        pct_str = r[1].strip().replace('%', '')
+                        try:
+                            pct = float(pct_str)
+                        except:
+                            pct = 0
+                        extracted_data["responsiveness"].append({"device": device, "percentage": pct})
+                else:
+                    # Fallback if table is different, just look for lists of "Device: Score"
+                    items = re.findall(r"[-*]\s*(.*?):\s*(\d+)%", resp_section.group(1))
+                    for item in items:
+                         extracted_data["responsiveness"].append({"device": item[0].strip(), "percentage": float(item[1])})
+
+            # 5. UI CONSISTENCY (Table)
+            # Expected: | Item | Status | Notes |
+            ui_section = re.search(r"## 5\.\s*UI Consistency.*?\|\s*Notes\s*\|(.*?)(?:##|$)", md_content, re.DOTALL | re.IGNORECASE)
+            if ui_section:
+                rows = re.findall(r"\|\s*(.*?)\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|", ui_section.group(1), re.IGNORECASE)
+                for r in rows:
+                    if "---" in r[0]: continue
+                    extracted_data["ui_consistency"].append({
+                        "item": r[0].strip(),
+                        "status": r[1].strip().lower(),
+                        "notes": r[2].strip()
                     })
-            json_data['accessibility'] = accessibility
-            
-            responsiveness = []
-            if 'responsiv' in md_content.lower() or 'mobile' in md_content.lower():
-                issues_found = []
-                if 'scaling' in md_content.lower() and 'issue' in md_content.lower(): issues_found.append('Scaling issues')
-                if 'layout' in md_content.lower() and ('broke' in md_content.lower() or 'misalign' in md_content.lower()): issues_found.append('Layout breaks')
-                if 'overlap' in md_content.lower(): issues_found.append('Content overlap')
-                
-                perf = score # Use overall score as proxy for responsiveness if not explicitly rated
-                if issues_found: perf = max(perf - 20, 40)
-                
-                responsiveness.append({
-                    'device': 'Mobile Viewport',
-                    'percentage': perf,
-                    'issues': ', '.join(issues_found) if issues_found else 'None detected'
-                })
-            elif score > 0:
-                 responsiveness.append({
-                    'device': 'Mobile Viewport',
-                    'percentage': score,
-                    'issues': 'Not explicitly tested'
-                })
-            json_data['responsiveness'] = responsiveness
-            
-            test_scope = []
-            test_scope_options = [
-                'Layout & visual consistency',
-                'Responsiveness',
-                'Accessibility', 
-                'Navigation & user flow',
-                'Micro-interactions & animations',
-                'Error states & empty states'
-            ]
-            
-            for option in test_scope_options:
-                checked = True
-                if 'accessibility' in option.lower() and not accessibility: checked = False
-                if 'empty state' in option.lower() and 'empty' not in md_content.lower(): checked = False
-                test_scope.append({'name': option, 'checked': checked})
-                
-            json_data['test_scope'] = test_scope
-            
-            interactions = []
-            interaction_elements = ['button', 'form', 'loader', 'animation']
-            for element in interaction_elements:
-                if element in md_content.lower():
-                    interactions.append({
-                        'element': element.capitalize() + 's',
-                        'expected': 'Interactive feedback',
-                        'result': 'Pass' if score > 60 else 'Needs improvement'
+
+            # 6. ACCESSIBILITY (Checklist or Table)
+            # Supported: [x] Item, - [ ] Item, or Table
+            acc_section = re.search(r"## 6\.\s*Accessibility(.*?)(?:##|$)", md_content, re.DOTALL | re.IGNORECASE)
+            if acc_section:
+                content = acc_section.group(1)
+                # Check for checklist items: "- [x] Text..." or "- [ ] Text..."
+                checklist_items = re.findall(r"-\s*\[([ xX])\]\s*(.*?)(?:\n|$)", content)
+                for mark, text in checklist_items:
+                    is_checked = mark.lower() == 'x'
+                    extracted_data["accessibility"].append({
+                        "item": text.strip(),
+                        "checked": is_checked,
+                        "status": "pass" if is_checked else "fail"
                     })
-            json_data['interactions'] = interactions
             
-            issues = []
-            recommendations = []
-            lines = md_content.split('\n')
-            issue_id = 1
-            rec_id = 1
-            
-            current_section = None
-            
-            for line in lines:
-                line_lower = line.lower()
-                clean_line = line.strip()
-                
-                if clean_line.startswith('#'):
-                    current_section = clean_line.lower()
-                    continue
-                
-                if len(clean_line) < 10 or clean_line.startswith('|') or clean_line.startswith('Expected'):
-                    continue
-                    
-                # Parse Recommendations
-                if any(word in line_lower for word in ['recommend', 'suggestion', 'should ', 'could ', 'improve']) or 'recommendation' in (current_section or ''):
-                    # Exclude headers, bold titles alone, lines ending with colon, OR persona references
-                    if clean_line.endswith(':') or (clean_line.startswith('**') and clean_line.endswith('**')) or 'persona' in line_lower or 'tester profile' in line_lower:
-                        continue
-                        
-                    if clean_line.startswith('-') or clean_line.startswith('*') or clean_line[0].isdigit():
-                        recommendations.append({
-                            'id': f'REC-{rec_id:02d}',
-                            'description': clean_line.lstrip('-*0123456789. '),
-                            'impact': 'Medium'
-                        })
-                        rec_id += 1
-                        continue
-
-                # Parse Issues (Critical only as requested)
-                if any(word in line_lower for word in ['bug', 'error', 'broken', 'crash', '500', 'fatal']) or \
-                   (('issue' in line_lower or 'fail' in line_lower or 'problem' in line_lower) and ('ux' in (current_section or '') or 'issue' in (current_section or ''))):
-                    
-                    # FILTER: Strict summary line exclusion
-                    if any(pattern in line_lower for pattern in ['tests:', 'tests *', 'quality:', 'observations:', 'stars']):
-                        continue
-                    
-                    # FILTER: Skip common noise
-                    if any(noise in line_lower for noise in ['no critical bugs', 'all standard conventions', 'verification incomplete', 'resend not testable']):
-                        continue
-
-                    if not (clean_line.startswith('-') or clean_line.startswith('*') or clean_line[0].isdigit() or '|' in clean_line):
-                         continue
-
-                    severity = 'Medium'
-                    if any(word in line_lower for word in ['critical', 'fatal', 'crash', '500']): severity = 'High'
-                    
-                    issues.append({
-                        'id': f'ISS-{issue_id:02d}',
-                        'type': 'Bug' if 'bug' in line_lower else 'UX Issue',
-                        'severity': severity,
-                        'description': clean_line.lstrip('-*0123456789. '),
-                        'steps': 'See report details'
+            # 7. INTERACTION & FEEDBACK (Table)
+            # Expected: | Element | Expected | Result |
+            int_section = re.search(r"## 7\.\s*Interaction.*?\|\s*Result\s*\|(.*?)(?:##|$)", md_content, re.DOTALL | re.IGNORECASE)
+            if int_section:
+                rows = re.findall(r"\|\s*(.*?)\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|", int_section.group(1))
+                for r in rows:
+                    if "---" in r[0] or "Element" in r[0]: continue
+                    extracted_data["interactions"].append({
+                        "element": r[0].strip(),
+                        "expected": r[1].strip(),
+                        "result": r[2].strip().lower() # usually 'pass' 'fail' 'hover works' etc
                     })
-                    issue_id += 1
-            
-            json_data['issues'] = issues
-            json_data['recommendations'] = recommendations
 
-            
-            # Global variables already declared at top
-            
-            if CURRENT_PROFILE:
-                persona_name = CURRENT_PROFILE.get('name', 'Unknown')
-                persona_desc = CURRENT_PROFILE.get('description', 'Unknown')
-                persona_behavior = CURRENT_PROFILE.get('behavior', 'Unknown')
+            # 8. ISSUES (Table)
+            issues_section = re.search(r"## \d+\.\s*Issues.*?(?:Steps|Steps to Reproduce).*?\|(.*?)(?:##|$)", md_content, re.DOTALL | re.IGNORECASE)
+            if issues_section:
+                rows = re.findall(r"\|\s*(ISS-\d+)\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|", issues_section.group(1))
+                if not rows:
+                     rows = re.findall(r"\|\s*(\w+-\d+)\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|", issues_section.group(1))
                 
-                # LLM-Powered Assessment
-                print(f"Generating persona-based assessment for: {persona_name}...")
-                assessment_model = OpenRouterModel(api_key=OPENROUTER_API_KEY, model_id=REASONER_MODEL_ID)
+                for r in rows:
+                    if "---" in r[0]: continue
+                    extracted_data["issues"].append({
+                        "id": r[0].strip(),
+                        "type": r[1].strip(),
+                        "severity": r[2].strip(),
+                        "description": r[3].strip(),
+                        "steps": r[4].strip()
+                    })
+
+            # 9. RECOMMENDATIONS (Table)
+            rec_section = re.search(r"## \d+\.\s*Recommendations.*?\|\s*Impact\s*\|(.*?)(?:##|$)", md_content, re.DOTALL | re.IGNORECASE)
+            if rec_section:
+                rows = re.findall(r"\|\s*(REC-\d+)\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|", rec_section.group(1))
+                if not rows:
+                     rows = re.findall(r"\|\s*(\w+-\d+)\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|", rec_section.group(1))
                 
-                assessment_prompt = f"""
-As a high-end UI/UX auditor, write a concise but immersive assessment of the application from the exact perspective of the following user persona.
-
-PERSONA: {persona_name}
-DESCRIPTION: {persona_desc}
-BEHAVIORAL STYLE: {persona_behavior}
-
-TESTING OBJECTIVE: {MISSION_GOAL}
-OVERALL SCORE: {score}/100
-ISSUES FOUND: {len(issues)}
-RECOMMENDATIONS: {len(recommendations)}
-
-REPORT CONTENT:
-{md_content}
-
-INSTRUCTIONS:
-1. Write in the FIRST PERSON as this persona.
-2. Be descriptive but concise.
-3. If the persona is "frustrated", "old", "impatient", or "tech-savvy", reflect that exactly in the tone and vocabulary.
-4. Explain WHY certain issues bothered you or WHY the experience was good/bad based on your specific needs.
-5. Provide a conclusion on whether this application meets your needs.
-6. Make the response between 5 to 10 sentences long.
-7. Do not mention that you are an AI. Stay in character.
-"""
-                try:
-                    # Use a small timeout for the summary generation specifically
-                    response = assessment_model.generate([{"role": "user", "content": assessment_prompt}])
-                    persona_thoughts = response.content
-                except Exception as e:
-                    print(f"Warning: LLM assessment failed: {e}")
-                    # Fallback to simple summary
-                    persona_thoughts = f"From {persona_name}'s perspective: The testing concluded with a score of {score}. Found {len(issues)} issues and {len(recommendations)} recommendations. (Note: Detailed persona generation failed due to: {e})"
-            else:
-                persona_thoughts = f"Auto-generated from markdown report. Found {len(issues)} issues, {len(ux_flows)} flows tested, {recommendations_count} recommendations."
+                for r in rows:
+                    if "---" in r[0]: continue
+                    extracted_data["recommendations"].append({
+                        "id": r[0].strip(),
+                        "description": r[1].strip(),
+                        "impact": r[2].strip()
+                    })
             
-            json_data['overall_assessment'] = {
-                'ui_quality': round(max(1.0, min(5.0, score / 20.0)), 1),
-                'ux_quality': round(max(1.0, min(5.0, score / 20.0)), 1),
-                'model_thoughts': persona_thoughts
-            }
+            # 6. OVERALL ASSESSMENT
+            ui_match = re.search(r"\*\*UI Quality\*\*:\s*\[?(\d+(?:\.\d+)?)\s*(?:Stars?|/5)?", md_content, re.IGNORECASE)
+            ux_match = re.search(r"\*\*UX Quality\*\*:\s*\[?(\d+(?:\.\d+)?)\s*(?:Stars?|/5)?", md_content, re.IGNORECASE)
             
+            if ui_match: extracted_data['overall_assessment']['ui_quality'] = float(ui_match.group(1))
+            if ux_match: extracted_data['overall_assessment']['ux_quality'] = float(ux_match.group(1))
+            
+            # Persona Thoughts (Extract from dedicated section)
+            # Try multiple patterns to capture comprehensive model thoughts
+            model_thoughts = ""
+            
+            # 1. PRIORITY: Try to grab the dedicated "## 11. Persona Thoughts" section
+            persona_section = re.search(r"## 11\.\s*Persona Thoughts\s*(.*?)(?:##|$)", md_content, re.DOTALL | re.IGNORECASE)
+            if persona_section:
+                model_thoughts = persona_section.group(1).strip()
+            
+            # 2. Fallback: Try "From X's Perspective" block
+            if not model_thoughts:
+                persona_thought_match = re.search(r"\*\*From .*? Perspective.*?\*\*:\s*(.*?)(?:##|$)", md_content, re.DOTALL)
+                if persona_thought_match:
+                    model_thoughts = persona_thought_match.group(1).strip()
+            
+            # 3. Fallback: Try "General Observations" section
+            if not model_thoughts:
+                obs_match = re.search(r"\*\*General Observations.*?\*\*:\s*(.*?)(?:##|\*\*|$)", md_content, re.DOTALL)
+                if obs_match:
+                    model_thoughts = obs_match.group(1).strip()
+            
+            # 4. Fallback: Try to extract from "## 10. Overall Assessment" section
+            if not model_thoughts:
+                overall_section = re.search(r"## 10\.\s*Overall Assessment(.*?)(?:##|$)", md_content, re.DOTALL | re.IGNORECASE)
+                if overall_section:
+                    section_content = overall_section.group(1).strip()
+                    # Remove the UI/UX quality ratings to get just the narrative
+                    cleaned = re.sub(r"\*\*UI Quality\*\*:.*?\n", "", section_content)
+                    cleaned = re.sub(r"\*\*UX Quality\*\*:.*?\n", "", cleaned)
+                    cleaned = re.sub(r"\[.*?\]", "", cleaned)  # Remove star ratings
+                    model_thoughts = cleaned.strip()
+            
+            # 5. Final fallback: Use persona name
+            if not model_thoughts:
+                persona_name = CURRENT_PROFILE.get('name', 'Unknown') if CURRENT_PROFILE else "Agent"
+                model_thoughts = f"Evaluation completed by {persona_name}. Detailed observations not captured in structured format."
+            
+            extracted_data['overall_assessment']['model_thoughts'] = model_thoughts
+
+            # Save to JSON
+            report_subdir = os.path.join(CURRENT_RUN_DIR, "reports")
+            if not os.path.exists(report_subdir): os.makedirs(report_subdir)
             json_path = os.path.join(report_subdir, "results.json")
             
             base_data = {}
@@ -1095,21 +1230,106 @@ INSTRUCTIONS:
                 with open(json_path, "r") as f:
                     base_data = json.load(f)
             
-            base_data.update(json_data)
+            base_data.update(extracted_data)
             
             with open(json_path, "w") as f:
                 json.dump(base_data, f, indent=4)
                 
-            # Also update the global results.json in ROOT_DIR for convenience
+            # Also update the global results.json in ROOT_DIR
             global_results_file = os.path.join(ROOT_DIR, "results.json")
             with open(global_results_file, "w") as f:
                 json.dump(base_data, f, indent=4)
                 
+            print(f"✅ Regex Extraction successful. Found {len(extracted_data['issues'])} issues, {len(extracted_data['recommendations'])} recommendations.")
+            return "Successfully extracted JSON data via Regex and saved results.json."
+
         except Exception as e:
-            print(f"Warning: Could not auto-generate JSON: {e}")
+            print(f"⚠️ StructureReportTool (Regex) Failed: {e}")
+            import traceback
+            traceback.print_exc()
+            return f"Error extracting JSON: {e}. Please try calling structure_report() again."
+
+class FinalizeReportTool(Tool):
+    name = "finalize_report"
+    description = "Saves the current markdown report to a file and generates a PDF. Does NOT generate JSON."
+    inputs = {}
+    output_type = "string"
+
+    def forward(self, ):
+        global REPORT_BUFFER, SCREENSHOT_LIST, CURRENT_RUN_DIR
         
-        print(f"✅ Report saved to: {report_subdir}/")
-        return f"Report saved to {report_subdir}/"
+        if not REPORT_BUFFER:
+            return "Report buffer is empty. Use add_to_report first."
+            
+        report_subdir = os.path.join(CURRENT_RUN_DIR, "reports")
+        if not os.path.exists(report_subdir):
+            os.makedirs(report_subdir)
+            
+        md_path = os.path.join(report_subdir, "report.md")
+        md_content = "\n".join(REPORT_BUFFER)
+        
+        # Inject screenshots into markdown
+        if SCREENSHOT_LIST:
+            md_content += "\n\n## Captured Evidence\n"
+            for i, shot in enumerate(SCREENSHOT_LIST):
+                # shot is a dict: {'path': ..., 'timestamp': ...}
+                shot_path = shot.get('path', '')
+                if not shot_path: continue
+                
+                # Assuming shot_path is already the final path within the run directory
+                # Make it relative to the report_subdir for markdown linking
+                try:
+                    rel_path = os.path.relpath(shot_path, report_subdir)
+                    md_content += f"![Screenshot {i+1}]({rel_path})\n"
+                except Exception as e:
+                    print(f"Warning: Could not link screenshot {shot_path}: {e}")
+        
+        with open(md_path, "w") as f:
+            f.write(md_content)
+        
+        # Generate PDF
+        try:
+            from weasyprint import HTML
+            import markdown
+            
+            html_content = markdown.markdown(md_content, extensions=['tables', 'fenced_code'])
+            
+            styled_html = f"""
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <style>
+        body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; 
+               max-width: 900px; margin: 40px auto; padding: 20px; line-height: 1.6; }}
+        h1 {{ color: #2c3e50; border-bottom: 3px solid #3498db; padding-bottom: 10px; page-break-after: avoid; }}
+        h2 {{ color: #34495e; margin-top: 30px; page-break-after: avoid; }}
+        h3 {{ color: #7f8c8d; page-break-after: avoid; }}
+        code {{ background: #f4f4f4; padding: 2px 6px; border-radius: 3px; font-size: 0.9em; }}
+        pre {{ background: #f4f4f4; padding: 15px; border-radius: 5px; overflow-x: auto; }}
+        img {{ max-width: 55%; height: auto; display: block; margin: 20px auto; border: 1px solid #ddd; box-shadow: 0 4px 8px rgba(0,0,0,0.1); border-radius: 4px; }}
+        table {{ border-collapse: collapse; width: 100%; margin: 20px 0; page-break-inside: avoid; }}
+        th, td {{ border: 1px solid #ddd; padding: 12px; text-align: left; }}
+        th {{ background-color: #3498db; color: white; }}
+        tr:nth-child(even) {{ background-color: #f2f2f2; }}
+        strong {{ color: #2c3e50; }}
+        ul, ol {{ margin: 10px 0; padding-left: 30px; }}
+        @page {{ margin: 2cm; }}
+    </style>
+</head>
+<body>
+    {html_content}
+</body>
+</html>
+"""
+            pdf_path = os.path.join(report_subdir, "report.pdf")
+            HTML(string=styled_html, base_url=report_subdir).write_pdf(pdf_path)
+            print(f"✅ PDF report generated: {pdf_path}")
+            
+        except Exception as e:
+            print(f"⚠️  PDF generation failed: {e}")
+        
+        return "Report MD and PDF saved. NOW YOU MUST CALL `structure_report()` to generate the JSON data."
 
 REPORT_BUFFER = []
 SCREENSHOT_LIST = []
@@ -1117,7 +1337,7 @@ CURRENT_PROFILE = None
 REPORT_TIMESTAMP = None
 MISSION_GOAL = "Standard Sign-up Flow"
 CURRENT_URL = "Unknown"
-tools = [ScreenPerceptionTool(), ClickTool(), TypeTool(), PressKeyTool(), ScrollTool(), IdentifyWebsiteTool(), TempMailTool(), AddToReportTool(), FinalizeReportTool(), UpdateJsonReportTool(), DesktopNotificationTool()]
+tools = [ScreenPerceptionTool(), ClickTool(), TypeTool(), PressKeyTool(), ScrollTool(), IdentifyWebsiteTool(), TempMailTool(), FollowVerificationLinkTool(), AddToReportTool(), InitializeReportTool(), FinalizeReportTool(), StructureReportTool(), UpdateJsonReportTool(), DesktopNotificationTool()]
 
 def signal_handler(sig, frame):
     print("\nInterrupt received. Closing safely...")
@@ -1178,8 +1398,12 @@ def run_agent(profile_key, target_url=None, language='English', ux_requirements=
         profile_name=profile['name'],
         profile_level=profile['tech_level'],
         profile_desc=profile['description'],
-        mission_goal=MISSION_GOAL
+        mission_goal=MISSION_GOAL,
+        language=language
     )
+    
+    # Pre-fill report buffer with header so agent doesn't need to do it
+    REPORT_BUFFER.append(report_header)
 
     ux_reqs_str = "\n".join([f"- {req}" for req in (ux_requirements or [])])
     ui_reqs_str = "\n".join([f"- {req}" for req in (ui_requirements or [])])
@@ -1199,54 +1423,85 @@ def run_agent(profile_key, target_url=None, language='English', ux_requirements=
         f"You are a {agent_type} using a DOM-FIRST strategy with VISION backup.\n"
         f"TARGET URL: {current_url}\n\n"
         f"OBJECTIVE: {mission_goal}\n\n"
+        f"LANGUAGE CONTEXT: You are a native speaker of {language}. Navigate and assess the website from this cultural and linguistic perspective. \n\n"
         "USER-SPECIFIED FOCUS AREAS (CRITICAL):\n"
         f"UX FLOWS TO TEST:\n{ux_reqs_str or '- Standard flow (General)'}\n"
         f"UI CONSISTENCY CHECKS:\n{ui_reqs_str or '- General UI Consistency'}\n\n"
-        f"START YOUR REPORT WITH THIS EXACT HEADER:\n{report_header}\n\n"
         "MISSION RULES:\n"
-        "1. **ONE STEP AT A TIME**: Execute exactly ONE tool per turn.\n"
-        "2. **DOM-FIRST STRATEGY (CRITICAL)**: ALWAYS call `identify_website()` FIRST on every screen. This gives you pixel coordinates for buttons and fields.\n"
-        "3. **USE COORDINATES FROM DOM**: When clicking buttons or fields, ALWAYS use the exact pixel coordinates from `identify_website()` output.\n"
-        "4. **VISION ONLY FOR NEW SCREENS**: Call `perceive_screen` ONLY when you reach a completely NEW screen (after navigation/click). Use it ONCE per new screen for visual assessment, then rely on DOM coordinates.\n"
-        "5. **NEVER use perceive_screen for clicking**: The DOM gives you exact coordinates - use those with `click_at_position(x, y)`.\n"
-        "6. **TRADITIONAL SIGN-UP**: Always use the email flow. NEVER social logins.\n"
-        "7. **EMAIL VERIFICATION**: Use `temp_mail` for addresses and codes.If they send a verification link then get the link and go to the link to verify.\n"
-        "8. **REQUIRED REPORT SECTIONS**: While testing, gather data for these specific areas:\n"
+        "1. **CODE FORMATTING (CRITICAL)**: You MUST enclose all code/tool calls in <code> and </code> tags. DO NOT use markdown backticks for code execution.\n"
+        "2. **ABSOLUTELY ONE STEP AT A TIME (CRITICAL)**: Execute EXACTLY ONE tool per turn. DO NOT plan multiple steps ahead. DO NOT write lists of future actions.\n"
+        "   - Execute ONE action\n"
+        "   - STOP and wait for the result\n"
+        "   - Check the new state with identify_website()\n"
+        "   - Then decide the NEXT single action\n"
+        "   - NEVER write code like 'click_at_position(x, y)' followed by 'type_text()' - these MUST be separate turns\n"
+        "3. **DOM-FIRST STRATEGY (CRITICAL)**: ALWAYS call `identify_website()` FIRST on every screen AND after EVERY action (click, type, scroll).\n"
+        "   - After clicking: call identify_website() to see what changed\n"
+        "   - After typing: call identify_website() to see new state\n"
+        "   - After scrolling: call identify_website() to see new elements\n"
+        "4. **USE COORDINATES FROM DOM**: When clicking buttons or fields, ALWAYS use the exact pixel coordinates from the MOST RECENT `identify_website()` output.\n"
+        "5. **VISION ONLY FOR NEW SCREENS**: Call `perceive_screen` ONLY when you reach a completely NEW screen (after navigation/click). Use it ONCE per new screen for visual assessment, then rely on DOM coordinates. make sure to capture each screen.\n"
+        "6. **NEVER use perceive_screen for clicking**: The DOM gives you exact coordinates - use those with `click_at_position(x, y)`.\n"
+        "7. **TRADITIONAL SIGN-UP**: Always use the email flow. NEVER social logins.\n"
+        "8. **EMAIL VERIFICATION**: Use `temp_mail` for addresses and codes.If they send a verification link then get the link and go to the link to verify.\n"
+        "9. **REQUIRED REPORT SECTIONS**: While testing, gather data for these specific areas:\n"
         "   - **UI Consistency**: Note colors, typography, spacing, alignment, icons, branding consistency\n"
         "   - **Accessibility**: Check color contrast, text readability, keyboard navigation, focus states, ARIA labels\n"
         "   - **Interactions**: Document button feedback, form behavior, loading states, animations\n"
         "   - **Responsiveness**: Test mobile layout, scaling, viewport adaptation\n\n"
-        "9. **INCREMENTAL REPORTING (CRITICAL)**:\n"
-        "   - Call `add_to_report` frequently during the test to document findings as they happen.\n"
-        "   - **NO REDUNDANT HEADERS**: If you already added a section head (e.g., '## UI Consistency') in a previous turn, do NOT add it again. Just add new bullet points or observations.\n"
-        "   - **FINAL SUMMARY**: Only call `finalize_report` when you have either completed the mission or are definitively blocked from proceeding.\n"
-        "   - **Issues**: Record any bugs, errors, missing features, or UX problems with severity (High/Medium/Low)\n"
-        "8. **SUGGESTIONS vs ISSUES**: Put simple improvements (e.g., 'Make button bigger') in a 'Recommendations' section. Put actual errors/bugs in 'Issues'.\n"
-        "9. **FATAL ERRORS**: If you see a 500/502/503 error, STOP testing. start writing the report.\n"
-        "10. **STUCK / REPEATED FAILURES**: If you are stuck or tools keep failing (3+ times), DO NOT RETRY endlessly. Give up gracefully: `send_desktop_notification` ('Agent Stuck'), then write the report.\n"
-        "11. when the flow is completed then make sure to start writing the report.\n"
-        "12. **LANGUAGE SIMULATION**: You are a user who primarily speaks **{language}**.\n"
-        "    - If the site is NOT in {language}, look for a language switcher immediately.\n"
-        "    - Evaluate if the site supports {language} well (translations, RTL text for Arabic/Hebrew, date formats).\n"
-        "    - If no support found, note this as a significant Friction Point in your report.\n"
-        "13. **REPORTING TOOLS ONLY (STRICT)**: Use ONLY `add_to_report(content)` for documenting findings and `finalize_report()` to finish.\n"
-        "    - **SMALL INCREMENTS**: Do NOT generate a large report all at once. Call `add_to_report()` frequently with small, focused sections (e.g., one screen or one UX flow at a time) to avoid hitting generation limits.\n"
-        "    - **NEVER** try to write JSON manually.\n"
-        "    - **NEVER** try to write the report using Python code like `open('report.json', 'w')` or similar.\n"
-        "    - **NEVER** try to include complex data structures in your thoughts that look like JSON arrays or objects.\n"
-        "    - The system expects markdown content in `add_to_report` and will handle JSON generation for you during `finalize_report()`.\n"
-        "14. **MARKDOWN REPORTING**: Use `add_to_report(content)` to document findings consistently.\n"
-        "   - Do NOT include your persona description or behavioral instructions in the report itself.\n"
-        "   - Use the following sections for your report: # Summary, # UX Findings, # UI Consistency, # Recommendations.\n"
-        "   - Write observations for each required section above\n"
-        "   - Add final assessment from your persona's perspective before finalizing and make it long enough for the user to infer the feelings of the persona.\n"
-        "   - `finalize_report()` auto-generates JSON, embeds screenshots, calculates scores\n"
-        "15. **ONCE COMPLETE**: Run `finalize_report()` to save everything. Then optionally `send_desktop_notification`.\n\n"
+        "10. **STRICT REPORTING FRAMEWORK (CRITICAL)**:\n"
+        "   - You MUST generate the following sections in your report using markdown headers:\n"
+        "     - `## 2. Test Results Summary`: You MUST provide `**Overall Score**: <0-100>` and `**Grade**: <A-F>` based on your subjective assessment of quality.\n"
+        "       **SCORING GUIDELINES (CRITICAL):**\n"
+        "       - Start at 100 points, deduct based on issues found:\n"
+        "       - High Severity Issue: -15 points each\n"
+        "       - Medium Severity Issue: -10 points each\n"
+        "       - Low Severity Issue: -5 points each\n"
+        "       - Grade Mapping: A (90-100), B (80-89), C (70-79), D (60-69), F (<60)\n"
+        "       - BE REALISTIC: A website with 5 issues (including 1 high) should score around 30-40, NOT 85.\n"
+        "     - `## 3. UX Flow & Usability`: Table with columns | Scenario | Expected | Actual | Status |\n"
+        "     - `## 4. Responsiveness`: Table with columns | Device | Score% |. (e.g. | iPhone 12 | 90% |)\n"
+        "     - `## 5. UI Consistency Checklist`: Table with | Item | Status | Notes |\n"
+        "     - `## 6. Accessibility`: Checklist format using dash and brackets (e.g. `- [x] Text Contrast` or `- [ ] Alt Tags`).\n"
+        "     - `## 7. Interaction & Feedback`: Table with | Element | Expected | Result |\n"
+        "     - `## 8. Issues &amp; Defects`: Table with | ID | Type | Severity | Description | Steps to Reproduce |\n"
+        "     - `## 9. Recommendations`: Table with | ID | Description | Impact |\n"
+        "     - `## 10. Overall Assessment`: **STRICT FORMAT REQUIRED** - Use EXACTLY this format:\n"
+        "       **UI Quality**: 3.5/5 (must be a number from 0.0 to 5.0, like 3.5/5, 4.0/5, 2.8/5)\n"
+        "       **UX Quality**: 4.2/5 (must be a number from 0.0 to 5.0, like 4.2/5, 3.0/5, 4.5/5)\n"
+        "       DO NOT use star emojis, brackets, or words. ONLY numeric format like '3.5/5'.\n"
+        "       Then add General Observations paragraph.\n"
+        "     - `## 11. Persona Thoughts`: A detailed narrative from your persona's perspective about the website experience. Include your thoughts on usability, design quality, emotional response, and overall impression as the specific user profile you're testing as.\n"
+        "   - **ACTIONABLE ONLY**: Every entry in these tables MUST be a concrete bug or a specific improvement. \n"
+        "   - **NO NOISE**: Do NOT include summaries, general thoughts, website URLs, or metadata in these tables. Put that information in the `# Summary` or `## 10. Overall Assessment` sections instead.\n"
+        "   - **Issues Table**: Fill ID (ISS-01, etc.), Type (Bug/UX), Severity (High/Medium/Low), Description (What is wrong?), and Steps (How to see it?).\n"
+        "   - **Recommendations Table**: Fill ID (REC-01, etc.), Description (What should be changed?), and Impact (High/Medium/Low).\n"
+        "   - **DO NOT** use random bullet points or text outside of these tables for issues and recommendations.\n"
+        "   - Incremental updates: Call `add_to_report()` frequently to append rows to these tables as you find them.\n"
+        "11. **VISUAL CRITICISM (CRITICAL)**:\n"
+        "   - You MUST be extremely critical of the UI layout.\n"
+        "   - Look for floating text, misaligned buttons, or any visual artifacts that look 'weird'.\n"
+        "   - Even if the site is functional, document all visual polish issues in the `# UI Consistency` section and actionable fixes in the `## 9. Recommendations` table.\n"
+        "12. **TWO-PHASE WORKFLOW (CRITICAL)**:\n"
+        "   - **PHASE 1: TESTING & EXPLORATION**\n"
+        "     - Navigate, click, and assess the website.\n"
+        "     - Take mental notes or brief scratchpad notes of issues, but DO NOT generate the full report yet.\n"
+        "     - Focus on covering all required areas (UX, UI, Responsiveness, etc.).\n\n"
+        "   - **PHASE 2: REPORT GENERATION (AT THE END)**\n"
+        "     - WHEN testing is complete, start generating the report in MULTIPLE STEPS.\n"
+        "     - **Step A**: Call `add_to_report` with the `## 2. Test Results Summary` and `## 3. UX Flow`.\n"
+        "     - **Step B**: Call `add_to_report` with `## 4. Responsiveness` and `## 5. UI Consistency`.\n"
+        "     - **Step C**: Call `add_to_report` with the remaining sections (`## 6` to `## 10`).\n"
+        "     - **Reason**: This prevents context overload and ensures the Summary reflects the ENTIRE session.\n\n"
+        "13. **FINALIZATION**: Once all sections are added, run `finalize_report()` then `structure_report()`.\n\n"
         "WORKFLOW EXAMPLE:\n"
-        "- New screen loads → Call `identify_website()` → Get coordinates → Click using those coordinates\n"
-        "- After click/navigation → New screen appears → Call `perceive_screen` ONCE for visual assessment → Call `identify_website()` → Continue\n"
-        "- As you test → Use `add_to_report()` to document your findings in markdown\n"
-        "- When done → Call `finalize_report()` (it handles screenshots + JSON automatically)\n\n"
+        "- START: Call `initialize_report()`\n"
+        "- TEST: `identify_website()` -> `click` -> `perceive_screen` -> ... (Repeat until satisfied)\n"
+        "- REPORTING BEGINS:\n"
+        "- `add_to_report(Summary + UX Flow)`\n"
+        "- `add_to_report(Responsiveness + UI Consistency)`\n"
+        "- `add_to_report(Issues + Recommendations + Overall)`\n"
+        "- FINISH: `finalize_report()` -> `structure_report()`\n\n"
         "REMEMBER: Vision is expensive. DOM is fast and precise. Use DOM coordinates for ALL interactions.\n"
     )
     

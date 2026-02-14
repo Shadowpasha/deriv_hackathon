@@ -27,7 +27,7 @@
         /* Charts Container */
         .charts-section {
             display: grid;
-            grid-template-columns: 1fr 1fr;
+            grid-template-columns: 1fr;
             gap: 24px;
             margin-bottom: 30px;
         }
@@ -170,6 +170,7 @@
                 padding: 4px 8px;
             }
         }
+
 
         @media (max-width: 968px) {
             .progress-indicator {
@@ -320,65 +321,6 @@
             </div>
         </div>
 
-        <!-- KPI Cards -->
-        <div class="kpi-grid">
-            <div class="kpi-card">
-                <div class="kpi-icon success">
-                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                        stroke-width="2.5">
-                        <path
-                            d="M9 12L11 14L15 10M21 12C21 16.9706 16.9706 21 12 21C7.02944 21 3 16.9706 3 12C3 7.02944 7.02944 3 12 3C16.9706 3 21 7.02944 21 12Z" />
-                    </svg>
-                </div>
-                <div class="kpi-content">
-                    <div class="kpi-label">Passed</div>
-                    <div class="kpi-value">{{ results.passed_tests }}</div>
-                </div>
-            </div>
-
-            <div class="kpi-card">
-                <div class="kpi-icon error">
-                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                        stroke-width="2.5">
-                        <path
-                            d="M10 14L12 12M12 12L14 10M12 12L10 10M12 12L14 14M21 12C21 16.9706 16.9706 21 12 21C7.02944 21 3 16.9706 3 12C3 7.02944 7.02944 3 12 3C16.9706 3 21 7.02944 21 12Z" />
-                    </svg>
-                </div>
-                <div class="kpi-content">
-                    <div class="kpi-label">Failed</div>
-                    <div class="kpi-value">{{ results.failed_tests }}</div>
-                </div>
-            </div>
-
-            <div class="kpi-card">
-                <div class="kpi-icon warning">
-                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                        stroke-width="2.5">
-                        <path
-                            d="M12 9V13M12 17H12.01M21 12C21 16.9706 16.9706 21 12 21C7.02944 21 3 16.9706 3 12C3 7.02944 7.02944 3 12 3C16.9706 3 21 7.02944 21 12Z" />
-                    </svg>
-                </div>
-                <div class="kpi-content">
-                    <div class="kpi-label">Warnings</div>
-                    <div class="kpi-value">{{ results.warning_tests }}</div>
-                </div>
-            </div>
-
-            <div class="kpi-card">
-                <div class="kpi-icon info">
-                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                        stroke-width="2.5">
-                        <path
-                            d="M9 5H7C5.89543 5 5 5.89543 5 7V19C5 20.1046 5.89543 21 7 21H17C18.1046 21 19 20.1046 19 19V7C19 5.89543 18.1046 5 17 5H15M9 5C9 6.10457 9.89543 7 11 7H13C14.1046 7 15 6.10457 15 5M9 5C9 3.89543 9.89543 3 11 3H13C14.1046 3 15 3.89543 15 5" />
-                    </svg>
-                </div>
-                <div class="kpi-content">
-                    <div class="kpi-label">Total</div>
-                    <div class="kpi-value">{{ results.total_tests }}</div>
-                </div>
-            </div>
-        </div>
-
         <!-- Agent Recording Section -->
         <div class="chart-card" style="margin-bottom: 30px;">
             <h3 class="chart-title">
@@ -405,21 +347,6 @@
 
         <!-- Charts Section -->
         <div class="charts-section">
-            <!-- Test Results Distribution (Doughnut Chart) -->
-            <div class="chart-card">
-                <h3 class="chart-title">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <circle cx="12" cy="12" r="10" />
-                        <path d="M12 2v10l7 7" />
-                    </svg>
-                    Test Results Distribution
-                </h3>
-                <div class="chart-container">
-                    <canvas id="doughnutChart"></canvas>
-                </div>
-            </div>
-
-            <!-- Test Trends (Bar Chart) -->
             <div class="chart-card">
                 <h3 class="chart-title">
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -578,7 +505,8 @@
                     </h3>
                     <span class="card-badge info">
                         {% if results.accessibility and results.accessibility|length > 0 %}
-                        {{ results.accessibility|selectattr('checked')|list|length }}/{{ results.accessibility|length }}
+                        {{ results.accessibility|selectattr('checked')|list|length }}/{{
+                        results.accessibility|length }}
                         Passed
                         {% else %}
                         0/0 Passed
@@ -627,7 +555,7 @@
                         <tr>
                             <td>{{ item.element }}</td>
                             <td>{{ item.expected }}</td>
-                            <td><span class="status-badge {{ item.result }}">{{ item.result|title }}</span></td>
+                            <td>{{ item.result }}</td>
                         </tr>
                         {% endfor %}
                     </tbody>
@@ -815,82 +743,10 @@
         }
 
         // Chart Data from Flask
-        const passedTests = {{ results.passed_tests }};
-        const failedTests = {{ results.failed_tests }};
-        const warningTests = {{ results.warning_tests }};
         const uxFlowsCount = {{ results.ux_flows| length }};
         const uiConsistencyCount = {{ results.ui_consistency| length }};
         const interactionsCount = {{ results.interactions| length }};
 
-        // Doughnut Chart - Test Results Distribution
-        const doughnutCtx = document.getElementById('doughnutChart').getContext('2d');
-        const doughnutChart = new Chart(doughnutCtx, {
-            type: 'doughnut',
-            data: {
-                labels: ['Passed', 'Failed', 'Warnings'],
-                datasets: [{
-                    data: [passedTests, failedTests, warningTests],
-                    backgroundColor: [
-                        '#10b981', // Success green
-                        '#ef4444', // Error red
-                        '#f59e0b'  // Warning orange
-                    ],
-                    borderColor: '#ffffff',
-                    borderWidth: 3
-                }]
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                plugins: {
-                    legend: {
-                        position: 'bottom',
-                        labels: {
-                            font: {
-                                family: "'Work Sans', sans-serif",
-                                size: 13,
-                                weight: 600
-                            },
-                            padding: 15,
-                            usePointStyle: true,
-                            pointStyle: 'circle'
-                        }
-                    },
-                    tooltip: {
-                        backgroundColor: 'rgba(30, 41, 59, 0.95)',
-                        titleFont: {
-                            family: "'Work Sans', sans-serif",
-                            size: 14,
-                            weight: 700
-                        },
-                        bodyFont: {
-                            family: "'Work Sans', sans-serif",
-                            size: 13,
-                            weight: 500
-                        },
-                        padding: 12,
-                        cornerRadius: 8,
-                        displayColors: true,
-                        callbacks: {
-                            label: function (context) {
-                                const label = context.label || '';
-                                const value = context.parsed || 0;
-                                const total = passedTests + failedTests + warningTests;
-                                const percentage = total > 0 ? ((value / total) * 100).toFixed(1) : "0.0";
-                                return ` ${label}: ${value} (${percentage}%)`;
-                            }
-                        }
-                    }
-                },
-                cutout: '65%',
-                animation: {
-                    animateRotate: true,
-                    animateScale: true,
-                    duration: 1500,
-                    easing: 'easeInOutQuart'
-                }
-            }
-        });
 
         // Bar Chart - Test Category Breakdown
         const barCtx = document.getElementById('barChart').getContext('2d');

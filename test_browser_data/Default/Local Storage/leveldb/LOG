@@ -1,0 +1,5 @@
+2026/02/14-22:50:07.693 648a0 Creating DB /home/anas/Hackathon/deriv_hackathon/test_browser_data/Default/Local Storage/leveldb since it was missing.
+2026/02/14-22:50:08.330 648a0 Reusing MANIFEST /home/anas/Hackathon/deriv_hackathon/test_browser_data/Default/Local Storage/leveldb/MANIFEST-000001
+2026/02/14-22:51:08.331 648a6 Level-0 table #5: started
+2026/02/14-22:51:08.496 648a6 Level-0 table #5: 110462 bytes OK
+2026/02/14-22:51:08.577 648a6 Delete type=0 #3
