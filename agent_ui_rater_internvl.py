@@ -21,6 +21,8 @@ from smolagents.models import ChatMessage, MessageRole
 from playwright.sync_api import sync_playwright
 from PIL import ImageFile
 from plyer import notification
+import cv2
+import numpy as np
 
 
 
@@ -426,7 +428,13 @@ class ScreenPerceptionTool(Tool):
         with open(file_path, "wb") as f: f.write(screenshot_bytes)
         
         global SCREENSHOT_LIST
-        SCREENSHOT_LIST.append({"path": file_path, "focus": focus_area, "timestamp": datetime.now().strftime('%Y-%m-%d %H:%M:%S')})
+        SCREENSHOT_LIST.append({
+            "path": file_path, 
+            "focus": focus_area, 
+            "timestamp": datetime.now().strftime('%Y-%m-%d %H:%M:%S'), 
+            "clicks": [],
+            "viewport": {"width": vw, "height": vh}
+        })
         
         res = f"Viewport Size: {vw}x{vh}\n{description}\n\n[Screenshot saved as {os.path.relpath(file_path, ROOT_DIR)}]"
         return res
@@ -440,7 +448,10 @@ class ClickTool(Tool):
     }
     output_type = "string"
     def forward(self, x, y):
+        global SCREENSHOT_LIST
         BRIDGE.run_command(lambda p, ax, ay: p.mouse.click(ax, ay), x, y)
+        if SCREENSHOT_LIST:
+            SCREENSHOT_LIST[-1]["clicks"].append((x, y))
         time.sleep(1)
         return f"Clicked at ({x}, {y})."
 
@@ -685,6 +696,35 @@ class FinalizeReportTool(Tool):
                 filename = os.path.basename(shot['path'])
                 new_path = os.path.join(screenshots_dir, filename)
                 
+                if shot.get('clicks'):
+                    try:
+                        img = cv2.imread(shot['path'])
+                        if img is not None:
+                            h_img, w_img = img.shape[:2]
+                            v_info = shot.get('viewport', {'width': 390, 'height': 844})
+                            scale_x = w_img / v_info['width']
+                            scale_y = h_img / v_info['height']
+                            
+                            overlay = img.copy()
+                            for (cx, cy) in shot['clicks']:
+                                sx, sy = int(cx * scale_x), int(cy * scale_y)
+                                r_outer = int(20 * scale_x)
+                                r_inner1 = int(10 * scale_x)
+                                r_inner2 = int(5 * scale_x)
+                                
+                                # Draw a glowing/pulsing effect (outer circle)
+                                cv2.circle(overlay, (sx, sy), r_outer, (0, 0, 255), -1)
+                                # Inner solid circle
+                                cv2.circle(img, (sx, sy), r_inner1, (255, 255, 255), max(1, int(2 * scale_x)))
+                                cv2.circle(img, (sx, sy), r_inner2, (0, 0, 255), -1)
+                            
+                            # Blend the overlay for a heatmap-like transparency
+                            alpha = 0.4
+                            img = cv2.addWeighted(overlay, alpha, img, 1 - alpha, 0)
+                            cv2.imwrite(shot['path'], img)
+                    except Exception as e:
+                        print(f"Warning: Failed to add heatmap to {shot['path']}: {e}")
+
                 if os.path.abspath(shot['path']) != os.path.abspath(new_path):
                     import shutil
                     try:
