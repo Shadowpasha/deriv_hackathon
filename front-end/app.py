@@ -13,8 +13,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 try:
     from agent_ui_rater_internvl import run_agent, PlaywrightBridge, BRIDGE, RUNS_DIR
     AGENT_AVAILABLE = True
+    print("✅ Using InternVL-based agent (local vision model + OpenRouter reasoning)")
 except ImportError as e:
-    print(f"Warning: Could not import agent: {e}")
+    print(f"Warning: Could not import OpenAI agent: {e}")
     AGENT_AVAILABLE = False
 
 app = Flask(__name__)
@@ -39,7 +40,11 @@ def load_history():
         run_dirs = [d for d in os.listdir(RUNS_DIR) if os.path.isdir(os.path.join(RUNS_DIR, d))]
         
         for run_id in run_dirs:
-            results_path = os.path.join(RUNS_DIR, run_id, "results.json")
+            # Check reports/ subdirectory first (where StructureReportTool saves it)
+            results_path = os.path.join(RUNS_DIR, run_id, "reports", "results.json")
+            if not os.path.exists(results_path):
+                # Fallback to root directory
+                results_path = os.path.join(RUNS_DIR, run_id, "results.json")
             if os.path.exists(results_path):
                 try:
                     with open(results_path, 'r') as f:
@@ -54,9 +59,7 @@ def load_history():
                         'url': report_info.get('url', 'Unknown'),
                         'date': report_info.get('test_date', 'Unknown'),
                         'score': summary.get('overall_score', 0),
-                        'device': report_info.get('environment', 'Unknown'),
-                        'passed_tests': summary.get('passed_tests', 0),
-                        'total_tests': summary.get('total_tests', 0)
+                        'device': report_info.get('environment', 'Unknown')
                     })
                 except:
                     continue
@@ -175,10 +178,7 @@ def results():
         'run_id': results_data.get('run_id'),
         'url': url,
         'date': test_date,
-        'score': results_data['overall_score'],
-        'device': device,
-        'total_tests': results_data['total_tests'],
-        'passed_tests': results_data['passed_tests']
+        'device': device
     }
     save_history(history_entry)
     
@@ -188,7 +188,11 @@ def results():
 def view_history(run_id):
     """View details of a past run"""
     run_dir = os.path.join(RUNS_DIR, run_id)
-    results_path = os.path.join(run_dir, "results.json")
+    # Check reports/ subdirectory first (where StructureReportTool saves it)
+    results_path = os.path.join(run_dir, "reports", "results.json")
+    if not os.path.exists(results_path):
+        # Fallback to root directory
+        results_path = os.path.join(run_dir, "results.json")
     
     if not os.path.exists(results_path):
         return "Run not found", 404
@@ -276,7 +280,11 @@ def generate_test_results(url, test_date, device, browser, resolution, tester_le
                 print(f"Error renaming recording: {e}")
             
             # Load results from run directory
-            results_path = os.path.join(run_dir, "results.json")
+            # Check reports/ subdirectory first (where StructureReportTool saves it)
+            results_path = os.path.join(run_dir, "reports", "results.json")
+            if not os.path.exists(results_path):
+                # Fallback to root directory
+                results_path = os.path.join(run_dir, "results.json")
             if os.path.exists(results_path):
                 with open(results_path, "r") as f:
                     agent_data = json.load(f)
@@ -450,10 +458,6 @@ def generate_test_results(url, test_date, device, browser, resolution, tester_le
         'browser': specs['browser'],
         'tester_level': tester_level,
         'language': language,
-        'total_tests': total_tests,
-        'passed_tests': passed_tests,
-        'failed_tests': failed_tests,
-        'warning_tests': warning_tests,
         'ux_flows': ux_flows,
         'responsiveness': responsiveness,
         'test_scope': test_scope,
@@ -493,10 +497,6 @@ def process_agent_results(agent_data):
         'language': report_info.get('language', 'Unknown'),
         'overall_score': summary.get('overall_score', 0),
         'grade': summary.get('grade', 'F'),
-        'passed_tests': summary.get('passed_tests', 0),
-        'failed_tests': summary.get('failed_tests', 0),
-        'warning_tests': summary.get('warning_tests', 0),
-        'total_tests': summary.get('total_tests', 0),
         'ux_flows': agent_data.get('ux_flows', []),
         'responsiveness': agent_data.get('responsiveness', []),
         'ui_consistency': agent_data.get('ui_consistency', []),
@@ -526,8 +526,15 @@ def view_pdf():
         run_dirs = [d for d in os.listdir(RUNS_DIR) if os.path.isdir(os.path.join(RUNS_DIR, d))]
         if run_dirs:
             latest_run = sorted(run_dirs)[-1]  # Get most recent timestamp
-            pdf_path = os.path.join(RUNS_DIR, latest_run, "report.pdf")
             
+            # Check reports/ subdirectory first (Agent standard)
+            pdf_path = os.path.join(RUNS_DIR, latest_run, "reports", "report.pdf")
+            if os.path.exists(pdf_path):
+                from flask import send_file
+                return send_file(pdf_path, mimetype='application/pdf')
+                
+            # Fallback to run root
+            pdf_path = os.path.join(RUNS_DIR, latest_run, "report.pdf")
             if os.path.exists(pdf_path):
                 from flask import send_file
                 return send_file(pdf_path, mimetype='application/pdf')
@@ -538,8 +545,15 @@ def view_pdf():
 def view_pdf_with_id(run_id):
     """Serve PDF report for specific run"""
     run_dir = os.path.join(RUNS_DIR, run_id)
-    pdf_path = os.path.join(run_dir, "report.pdf")
     
+    # Check reports/ subdirectory first
+    pdf_path = os.path.join(run_dir, "reports", "report.pdf")
+    if os.path.exists(pdf_path):
+        from flask import send_file
+        return send_file(pdf_path, mimetype='application/pdf')
+
+    # Fallback to run root
+    pdf_path = os.path.join(run_dir, "report.pdf")
     if os.path.exists(pdf_path):
         from flask import send_file
         return send_file(pdf_path, mimetype='application/pdf')
