@@ -128,6 +128,7 @@ def results():
         ux_flows = request.form.getlist('ux_flow')
         custom_flow_names = request.form.getlist('custom_flow_name[]')
         custom_flow_descriptions = request.form.getlist('custom_flow_description[]')
+        custom_objective = request.form.get('custom_objective', '')
         
         # Store UI checks
         ui_checks = request.form.getlist('ui_check')
@@ -142,6 +143,7 @@ def results():
         ]
         session['ui_checks'] = ui_checks
         session['custom_ui'] = [req for req in custom_ui_requirements if req.strip()]
+        session['custom_objective'] = custom_objective
     
     # Collect requirements for agent
     ux_reqs = []
@@ -167,7 +169,7 @@ def results():
     resolution = session.get('resolution', '390x844')
 
     # Generate comprehensive test results
-    results_data = generate_test_results(url, test_date, device, browser, resolution, tester_level, language, ux_requirements=ux_reqs, ui_requirements=ui_reqs)
+    results_data = generate_test_results(url, test_date, device, browser, resolution, tester_level, language, ux_requirements=ux_reqs, ui_requirements=ui_reqs, custom_mission=session.get('custom_objective'))
     
     # Save to history
     history_entry = {
@@ -204,7 +206,7 @@ def view_history(run_id):
     except Exception as e:
         return f"Error loading run: {e}", 500
 
-def generate_test_results(url, test_date, device, browser, resolution, tester_level, language, ux_requirements=None, ui_requirements=None):
+def generate_test_results(url, test_date, device, browser, resolution, tester_level, language, ux_requirements=None, ui_requirements=None, custom_mission=None):
     # Try to call agent microservice via HTTP
     profile_mapping = {
         'VERY_INEXPERIENCED': 'VERY_INEXPERIENCED',
@@ -216,9 +218,8 @@ def generate_test_results(url, test_date, device, browser, resolution, tester_le
     # Try to run agent directly (no HTTP needed)
     if AGENT_AVAILABLE:
         try:
-            print(f"Running agent directly: URL={url}, Profile={agent_profile}, Device={device}, Browser={browser}")
+            print(f"Running agent directly: URL={url}, Profile={agent_profile}, Device={device}, Mission={custom_mission or 'Sign-up'}")
             
-            # Initialize Playwright bridge
             # Initialize Playwright bridge
             global BRIDGE
             from agent_ui_rater_internvl import PlaywrightBridge, REPORT_BUFFER, SCREENSHOT_LIST, REPORT_TIMESTAMP
@@ -238,32 +239,21 @@ def generate_test_results(url, test_date, device, browser, resolution, tester_le
             # Set global CURRENT_RUN_DIR so agent tool know where to save
             agent_module.CURRENT_RUN_DIR = run_dir
             
-            # Create skeleton results.json in run dir
-            skeleton = {
-                "report_info": {
-                    "url": url,
-                    "test_date": test_date,
-                    "environment": device,
-                    "browser": browser,
-                    "resolution": resolution,
-                    "tester_profile": tester_level,
-                    "language": language
-                },
-                "summary": {"overall_score": 0, "total_tests": 0, "passed_tests": 0, "failed_tests": 0, "warning_tests": 0, "grade": "F"},
-                "ux_flows": [], "ui_consistency": [], "accessibility": [], "interactions": [], "responsiveness": [], "issues": [],
-                "overall_assessment": {"ui_quality": 0, "ux_quality": 0, "model_thoughts": ""}
-            }
-            
-            results_path = os.path.join(run_dir, "results.json")
-            with open(results_path, "w") as f:
-                json.dump(skeleton, f, indent=4)
-            
-            # Initialize bridge and run agent
-            # Pass run_dir as record_video_dir so playwright saves video there
+            # Initialize bridge
             agent_module.BRIDGE = PlaywrightBridge(target_url=url, device_name=device, browser_type=browser, resolution=resolution, record_video_dir=run_dir)
             
             # Run agent in current thread (blocking)
-            run_agent(agent_profile, target_url=url, language=language, ux_requirements=ux_requirements, ui_requirements=ui_requirements, device_name=device, browser_type=browser, resolution=resolution)
+            agent_module.run_agent(
+                agent_profile, 
+                target_url=url, 
+                language=language, 
+                ux_requirements=ux_requirements, 
+                ui_requirements=ui_requirements, 
+                device_name=device, 
+                browser_type=browser, 
+                resolution=resolution,
+                custom_mission=custom_mission
+            )
             
             # Cleanup
             if agent_module.BRIDGE:
@@ -271,11 +261,9 @@ def generate_test_results(url, test_date, device, browser, resolution, tester_le
             
             # Rename video recording to standard name
             try:
-                # Find any .webm file that isn't already named recording.webm
                 if os.path.exists(run_dir):
                     video_files = [f for f in os.listdir(run_dir) if f.endswith('.webm') and f != 'recording.webm']
                     if video_files:
-                        # Take the latest one if multiple (unlikely)
                         latest_video = sorted(video_files)[-1]
                         old_path = os.path.join(run_dir, latest_video)
                         new_path = os.path.join(run_dir, "recording.webm")
@@ -285,6 +273,7 @@ def generate_test_results(url, test_date, device, browser, resolution, tester_le
                 print(f"Error renaming recording: {e}")
             
             # Load results from run directory
+            results_path = os.path.join(run_dir, "results.json")
             if os.path.exists(results_path):
                 with open(results_path, "r") as f:
                     agent_data = json.load(f)
