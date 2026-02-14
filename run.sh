@@ -9,4 +9,8 @@ echo "Starting Flask server..."
 echo "Access the application at: http://localhost:5000"
 echo ""
 
-cd front-end && python3 app.py
+
+# Start the Flask Frontend only
+echo "Starting Flask Server (Frontend Only)..."
+cd front-end
+python3 app.py

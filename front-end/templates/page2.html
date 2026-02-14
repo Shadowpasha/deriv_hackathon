@@ -482,6 +482,244 @@
         }
 
         @media (max-width: 480px) {}
+
+        /* ============================================
+           REAL-TIME PROGRESS LOGS
+           ============================================ */
+
+        /* Progress Section - Sits inside the loading overlay */
+        .progress-section {
+            display: none;
+            width: 90%;
+            max-width: 900px;
+            margin: 40px auto 0;
+            background: rgba(255, 255, 255, 0.98);
+            border-radius: 16px;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
+            overflow: hidden;
+            animation: slideInUp 0.5s ease;
+        }
+
+        .progress-section.active {
+            display: block;
+        }
+
+        @keyframes slideInUp {
+            from {
+                opacity: 0;
+                transform: translateY(30px);
+            }
+
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        .progress-header {
+            background: linear-gradient(135deg, var(--primary-orange) 0%, var(--dark-orange) 100%);
+            padding: 16px 24px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .progress-title {
+            font-size: 18px;
+            font-weight: 800;
+            color: white;
+            font-family: var(--font-mono);
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .progress-icon {
+            font-size: 22px;
+        }
+
+        .progress-status {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-size: 13px;
+            color: white;
+            font-family: var(--font-mono);
+            font-weight: 600;
+        }
+
+        .status-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background: #4ade80;
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+
+            0%,
+            100% {
+                opacity: 1;
+            }
+
+            50% {
+                opacity: 0.5;
+            }
+        }
+
+        .progress-logs {
+            max-height: 400px;
+            overflow-y: auto;
+            padding: 20px;
+            background: #f8f9fa;
+            margin-bottom: 10px;
+            text-align: left;
+        }
+
+        .progress-logs .log-entry {
+            margin-bottom: 16px;
+            padding: 14px 16px;
+            background: white;
+            border-left: 4px solid var(--primary-orange);
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+            animation: slideInLeft 0.3s ease;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            position: relative;
+        }
+
+        .progress-logs .log-entry:hover {
+            box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
+            transform: translateX(4px);
+        }
+
+        .progress-logs .log-entry.expanded {
+            background: #f8f9fa;
+            border-left-color: #4ade80;
+        }
+
+        .expand-indicator {
+            position: absolute;
+            right: 16px;
+            top: 14px;
+            color: var(--primary-orange);
+            font-size: 18px;
+            font-weight: bold;
+            transition: transform 0.3s ease, color 0.3s ease;
+            pointer-events: none;
+        }
+
+        .log-entry.expanded .expand-indicator {
+            transform: rotate(180deg);
+            color: #4ade80;
+        }
+
+        @keyframes slideInLeft {
+            from {
+                opacity: 0;
+                transform: translateX(-20px);
+            }
+
+            to {
+                opacity: 1;
+                transform: translateX(0);
+            }
+        }
+
+        .log-step {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 6px;
+        }
+
+        .step-number {
+            background: var(--primary-orange);
+            color: white;
+            padding: 4px 10px;
+            border-radius: 6px;
+            font-size: 12px;
+            font-weight: 700;
+            font-family: var(--font-mono);
+        }
+
+        .step-title {
+            font-size: 15px;
+            font-weight: 700;
+            color: var(--text-dark);
+            font-family: var(--font-mono);
+        }
+
+        .log-detail {
+            color: var(--text-medium);
+            font-size: 14px;
+            line-height: 1.5;
+            padding-left: 0;
+            position: relative;
+        }
+
+        .log-detail-preview {
+            display: block;
+            max-height: 80px;
+            overflow-y: auto;
+        }
+
+        .log-detail-full {
+            display: none;
+        }
+
+        .log-entry.expanded .log-detail-preview {
+            display: none;
+        }
+
+        .log-entry.expanded .log-detail-full {
+            display: block;
+            white-space: pre-wrap;
+        }
+
+        .log-code {
+            background: rgba(0, 0, 0, 0.05);
+            padding: 10px 12px;
+            border-radius: 6px;
+            margin-top: 8px;
+            overflow-x: auto;
+            border: 1px solid rgba(255, 115, 0, 0.2);
+            max-height: 0;
+            opacity: 0;
+            transition: all 0.3s ease;
+        }
+
+        .log-entry.expanded .log-code {
+            max-height: 500px;
+            opacity: 1;
+            padding: 10px 12px;
+        }
+
+        .log-code code {
+            color: #16a34a;
+            font-size: 13px;
+            font-family: 'Courier New', monospace;
+            display: block;
+            white-space: pre-wrap;
+        }
+
+        .progress-footer {
+            background: white;
+            padding: 14px 24px;
+            border-top: 2px solid #e5e7eb;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .progress-stats {
+            color: var(--text-medium);
+            font-family: var(--font-mono);
+            font-size: 13px;
+            font-weight: 600;
+        }
     </style>
 </head>
 
@@ -492,6 +730,34 @@
         <div class="loading-text">Test is currently running...</div>
         <div class="loading-subtext">Our AI agent is currently navigating your site, analyzing flows, and checking
             consistency. This usually takes 2-5 minutes. Please do not close this window.</div>
+
+        <!-- Real-time Progress Section -->
+        <div class="progress-section" id="progressSection">
+            <div class="progress-header">
+                <div class="progress-title">
+                    <span class="progress-icon">🤖</span>
+                    <span>Agent Progress</span>
+                </div>
+                <div class="progress-status">
+                    <span class="status-dot"></span>
+                    <span id="progressStatusText">Running...</span>
+                </div>
+            </div>
+
+            <div class="progress-logs" id="progressLogs">
+                <div class="log-entry">
+                    <div class="log-step">
+                        <span class="step-number">Initializing</span>
+                        <span class="step-title">Starting Agent...</span>
+                    </div>
+                    <div class="log-detail">Connecting to browser and loading target URL...</div>
+                </div>
+            </div>
+
+            <div class="progress-footer">
+                <div class="progress-stats" id="progressStats">Step 0 | Elapsed: 0s</div>
+            </div>
+        </div>
     </div>
 
     <div class="config-container">
@@ -776,15 +1042,184 @@
                 return;
             }
 
-            // If validation passes, show loading overlay and submit
+            // If validation passes, start log streaming and submit via fetch
+            const formData = new FormData(this);
+
+            fetch('/results', {
+                method: 'POST',
+                body: formData
+            }).then(response => {
+                if (response.ok) {
+                    // Show loading overlay and start streaming
+                    startLogStreaming();
+                } else {
+                    alert('Failed to start test. Please try again.');
+                }
+            }).catch(error => {
+                console.error('Error submitting form:', error);
+                alert('Error starting test: ' + error.message);
+            });
+        });
+
+        // ============================================
+        // REAL-TIME LOG STREAMING
+        // ============================================
+
+        let eventSource = null;
+        let stepCountTotal = 0;
+        let logStartTime = null;
+        let autoScrollLogs = true;
+
+        function startLogStreaming() {
+            // Show loading overlay
             document.getElementById('loadingOverlay').style.display = 'flex';
 
-            // Give the browser a moment to repaint the overlay before the blocking request
-            const form = this;
+            // Show progress section inside overlay
+            document.getElementById('progressSection').classList.add('active');
+
+            logStartTime = Date.now();
+
+            // Connect to SSE endpoint
+            eventSource = new EventSource('/stream-logs');
+
+            eventSource.onmessage = function (event) {
+                const data = JSON.parse(event.data);
+
+                if (data.type === 'step') {
+                    addLogEntry(data);
+                    stepCountTotal++;
+                    updateLogProgress();
+                } else if (data.type === 'complete') {
+                    handleLogComplete(data);
+                } else if (data.type === 'error') {
+                    handleLogError(data);
+                }
+            };
+
+            eventSource.onerror = function (error) {
+                console.error('SSE Error:', error);
+                handleLogError({ message: 'Connection to server lost. Please refresh the page.' });
+            };
+        }
+
+        function addLogEntry(data) {
+            const progressLogs = document.getElementById('progressLogs');
+            const entry = document.createElement('div');
+            entry.className = 'log-entry';
+
+            const message = data.message || '';
+            const title = data.title || 'Processing...';
+
+            let shortPreview = message.split('\n')[0];
+            if (shortPreview.length > 100) {
+                shortPreview = shortPreview.substring(0, 100) + '...';
+            }
+
+            const shouldTruncate = message.length > 100 || message.includes('\n');
+
+            let html = `
+                <div class="log-step">
+                    <span class="step-number">Step ${data.step_number}</span>
+                    <span class="step-title">${escapeLogHtml(title)}</span>
+                </div>
+            `;
+
+            if (shouldTruncate) {
+                html += `
+                    <div class="log-detail">
+                        <div class="log-detail-preview">${escapeLogHtml(shortPreview)}</div>
+                        <div class="log-detail-full">${escapeLogHtml(message)}</div>
+                    </div>
+                `;
+            } else {
+                html += `
+                    <div class="log-detail">
+                        <div class="log-detail-text">${escapeLogHtml(message)}</div>
+                    </div>
+                `;
+            }
+
+            if (data.code) {
+                html += `
+                    <div class="log-code">
+                        <code>${escapeLogHtml(data.code)}</code>
+                    </div>
+                `;
+            }
+
+            if (shouldTruncate || data.code) {
+                html += '<span class="expand-indicator">▼</span>';
+            }
+
+            entry.innerHTML = html;
+
+            if (shouldTruncate || data.code) {
+                entry.addEventListener('click', function () {
+                    this.classList.toggle('expanded');
+                });
+            }
+
+            progressLogs.appendChild(entry);
+
+            if (autoScrollLogs) {
+                progressLogs.scrollTop = progressLogs.scrollHeight;
+            }
+        }
+
+        function updateLogProgress() {
+            const elapsed = Math.floor((Date.now() - logStartTime) / 1000);
+            document.getElementById('progressStats').textContent =
+                `Step ${stepCountTotal} | Elapsed: ${elapsed}s`;
+        }
+
+        function handleLogComplete(data) {
+            document.getElementById('progressStatusText').textContent = 'Complete! ✓';
+            document.querySelector('.status-dot').style.background = '#4ade80';
+
+            addLogEntry({
+                step_number: stepCountTotal + 1,
+                title: 'Test Complete',
+                message: 'All tests finished successfully. Redirecting to results...'
+            });
+
+            if (eventSource) {
+                eventSource.close();
+            }
+
             setTimeout(() => {
-                form.submit();
-            }, 50);
-        });
+                window.location.href = '/results';
+            }, 2000);
+        }
+
+        function handleLogError(data) {
+            document.getElementById('progressStatusText').textContent = 'Error ✗';
+            document.querySelector('.status-dot').style.background = '#ef4444';
+
+            addLogEntry({
+                step_number: stepCountTotal + 1,
+                title: 'Error Occurred',
+                message: data.message || 'An unexpected error occurred.'
+            });
+
+            if (eventSource) {
+                eventSource.close();
+            }
+        }
+
+        function escapeLogHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        // Detect manual scroll
+        const progressLogs = document.getElementById('progressLogs');
+        if (progressLogs) {
+            progressLogs.addEventListener('scroll', function () {
+                const isAtBottom = this.scrollHeight - this.scrollTop <= this.clientHeight + 50;
+                autoScrollLogs = isAtBottom;
+            });
+        }
     </script>
 </body>
 
