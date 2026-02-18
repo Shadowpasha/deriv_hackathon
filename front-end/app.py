@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # Import agent module
 try:
-    from agent_ui_rater_openai import run_agent, PlaywrightBridge, BRIDGE, RUNS_DIR
+    from agent_ui_rater_internvl import run_agent, PlaywrightBridge, BRIDGE, RUNS_DIR
     AGENT_AVAILABLE = True
 except ImportError as e:
     print(f"Warning: Could not import agent: {e}")
@@ -334,8 +334,8 @@ def run_agent_with_logging(url, browser, resolution, tester_level, language, ux_
             log_capture.log_step(1, "Setting Up Browser", f"Initializing {browser} browser with {resolution} resolution...")
             
             # Import agent module
-            from agent_ui_rater_openai import run_agent, PlaywrightBridge
-            import agent_ui_rater_openai as agent_module
+            from agent_ui_rater_internvl import run_agent, PlaywrightBridge
+            import agent_ui_rater_internvl as agent_module
             
             # Reset globals
             agent_module.REPORT_BUFFER = []
@@ -800,4 +800,4 @@ def reset():
     return redirect(url_for('index'))
 
 if __name__ == '__main__':
-    app.run(debug=True, host='0.0.0.0', port=5000, threaded=True)
+    app.run(debug=False, host='0.0.0.0', port=5000, threaded=True)

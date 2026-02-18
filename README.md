@@ -1,72 +1,107 @@
+# QBBot: Human-like AI UI/UX Inspector
+
 ![banner](https://github.com/user-attachments/assets/78f120d7-bcc8-4b80-a267-d939871200f2)
 
-# QBBot 
-**Human-like QA Automation for Web Application Flows**
-
-QBBot is an advanced AI-powered Quality Assurance automation agent designed to **simulate realistic human behavior** while testing critical web application flows such as **sign-up and login**.
-
-It combines **vision-based UI understanding**, **LLM reasoning**, and **browser automation** to perform **end-to-end testing**, generate **detailed UX/UI reports**, and **alert engineering teams** in real time when critical issues are detected.
+QBBot is an advanced AI-powered Quality Assurance automation agent designed to evaluate web applications with human-like reasoning. It goes beyond functional testing by assessing User Experience (UX), User Interface (UI) consistency, Accessibility, and Responsiveness.
 
 ---
 
-##  Objective
+## Overview
 
-> Simulate realistic human behavior to QA web application flows (sign up / log in) with high accuracy and minimal detection.
+QBBot simulates real user behavior to test critical flows such as Sign-up or Login. It employs a sophisticated DOM-First and Vision-Backup strategy:
 
-QBBot focuses on **user experience validation**, not just functional automation. It evaluates UI quality, usability, accessibility, responsiveness, and flow reliability.
-
----
-
-##  Features
-
-- **Multi-device Compatibility**
-  - Mobile emulation (iPhone 12)
-  - Extendable to tablet & desktop profiles
-
-- **Human Behavior Simulation**
-  - Realistic typing speed
-  - Natural navigation patterns
-  - Configurable tester profiles
-
-- **Vision-based Web Navigation**
-  - Screenshot-based UI understanding
-  - AI-powered element detection
-  - Screen perception & layout evaluation
-
-- **Automated CAPTCHA Solving**
-  - Integrated reasoning + vision-based captcha handling
-
-- **Temporary Email Handling**
-  - Automated email generation
-  - Inbox polling & verification code extraction
-
-- **Automated UX/UI Reporting**
-  - Professional multi-section report generation
-  - Screenshot capture
-  - UX scoring & evaluation
-
-- **Slack Alerts (Critical Failures)**
-  - Instant alerts for blocking errors (planned integration hook)
+1.  **DOM Analysis**: Uses Playwright to extract a semantic map of interactive elements.
+2.  **Vision Reasoning**: Utilizes InternVL2-1B (Local VLM) to visually perceive the layout, identify aesthetic issues, and verify the visible interface.
+3.  **LLM Orchestration**: Powered by OpenRouter (StepFun-3.5-Flash) to make strategic decisions, handle complex workflows, and generate professional reports.
 
 ---
 
-## Architecture Overview
-<img width="561" height="644" alt="image" src="https://github.com/user-attachments/assets/afd257b6-2f17-4513-8e47-b35abbdbddec" />
+## Demo
+
+<video src="assets/error.mp4" width="100%" controls></video>
+
+---
+
+## Key Features
+
+-   **Intelligent Navigation**: Autonomous decision-making using LLMs to complete complex multi-step flows.
+-   **Visual Auditing**: Local VLM (InternVL2) integration for layout and aesthetic critique.
+-   **Multi-Device Support**: Built-in emulation for Mobile (iPhone 12), Tablet, and Desktop.
+-   **Professional Reporting**: 
+    -   **Markdown and PDF**: Detailed audits with screenshots and UX scores.
+    -   **Structured JSON**: Programmatic results for CI/CD integration.
+    -   **Real-time Dashboard**: A Flask-based UI to configure tests and monitor logs in real-time.
+-   **Automated Verification**: Integrated Mail.tm support to handle email registration and verification links.
+-   **Enterprise Integration**: Automatic ClickUp ticket creation for fatal server errors detected during testing.
+-   **Human-like Interaction**: Realistic typing speeds, natural mouse movements, and anti-bot measures.
+
+---
+
+## Project Architecture
+
+![Project Architecture Flowchart](assets/flowchart.png)
+
+---
+
+## Project Structure
+
+-   `agent_ui_rater_internvl.py`: Main entry point and orchestration logic.
+-   `scripts/`: Modularized core components.
+    -   `utils.py`: Shared state, constants, and profiles.
+    -   `vlm_loader.py`: Local VLM (InternVL2) management.
+    -   `llm_loader.py`: LLM API integration.
+    -   `playwright_bridge.py`: Browser automation and stealth.
+    -   `tools.py`: Agent tool definitions.
+-   `front-end/`: Flask web application for the dashboard.
+-   `runs/`: Directory where test results and screenshots are stored.
 
 ---
 
 ## Installation
 
-### 1. Clone Repository
+### Prerequisites
+- Python 3.10+
+- CUDA-compatible GPU (Recommended for local VLM performance)
+
+### 1. Clone and Setup
 ```bash
-git clone https://github.com/your-org/QBBot.git
-cd QBBot
+git clone https://github.com/Shadowpasha/deriv_hackathon.git
+cd deriv_hackathon
 pip install -r requirements.txt
 playwright install chromium
 ```
 
-##  Contact Me
-If you have questions, feature requests, ideas, or would like to collaborate, feel free to reach out:
-- **Name:** Mokhtar Ouardi, Anas Aburaya  
-- **Email:** m.ouardi@graduate.utm.my, ameranas1923@gmail.com  
-- **GitHub:** [https://github.com/MokhtarOuardi](https://github.com/MokhtarOuardi), [https://github.com/](https://github.com/Shadowpasha)
+### 2. Environment Variables
+Create a `.env` file in the root directory:
+```env
+OPENROUTER_API_KEY=your_key_here
+REASONER_MODEL_ID=stepfun/step-3.5-flash:free
+```
+
+---
+
+## Running the Application
+
+### Linux / macOS
+```bash
+./run.sh
+```
+
+### Windows
+```bash
+run.bat
+```
+
+Open **http://localhost:5000** in your browser once the server has started.
+
+---
+
+## Contact and Credits
+
+Developed by **Mokhtar Ouardi** and **Anas Aburaya** for the Deriv Hackathon.
+
+- **Mokhtar Ouardi**: [GitHub](https://github.com/MokhtarOuardi) | [Email](mailto:m.ouardi@graduate.utm.my)
+- **Anas Aburaya**: [GitHub](https://github.com/Shadowpasha) | [Email](mailto:ameranas1923@gmail.com)
+
+---
+© 2026 QBBot Team. All rights reserved.

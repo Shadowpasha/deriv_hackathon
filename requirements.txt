@@ -1,5 +1,10 @@
-torch torchvision --index-url https://download.pytorch.org/whl/cu126
+torch
+torchvision
+--index-url https://download.pytorch.org/whl/cu121
 transformers>=4.40.0
+accelerate
+einops
+timm
 bitsandbytes
 huggingface-hub
 git+https://github.com/huggingface/smolagents.git
@@ -9,7 +14,7 @@ pillow
 playwright
 numpy<2.0
 flask
-markdown2
+markdown
 weasyprint
 fastapi
 uvicorn[standard]
