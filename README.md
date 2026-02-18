@@ -18,7 +18,7 @@ QBBot simulates real user behavior to test critical flows such as Sign-up or Log
 
 ## Demo
 
-<video src="assets/error.mp4" width="100%" controls></video>
+![QBBot Demo](assets/error.GIF)
 
 ---
 
