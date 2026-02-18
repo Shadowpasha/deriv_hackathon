@@ -39,7 +39,20 @@ QBBot simulates real user behavior to test critical flows such as Sign-up or Log
 
 ## Project Architecture
 
-![Project Architecture Flowchart](assets/flowchart.png)
+```mermaid
+graph TD
+    A[Flask Web UI] -->|Trigger| B[Agent]
+    API[FastAPI / API] -->|Trigger| B
+    B --> C[Playwright Bridge]
+    B --> D[VLM Loader - InternVL2]
+    B --> E[LLM Loader - OpenRouter]
+    C -->|Screenshots| D
+    C -->|DOM Data| B
+    B -->|Tool Calls| F[Tools Module]
+    F -->|Mail API| G[Temp Mail]
+    F -->|Report Gen| H[PDF/JSON/MD]
+    F -->|Bug Tracking| I[ClickUp API]
+```
 
 ---
 
