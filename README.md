@@ -98,7 +98,7 @@ Open **http://localhost:5000** in your browser once the server has started.
 
 ## Contact and Credits
 
-Developed by **Mokhtar Ouardi** and **Anas Aburaya** for the Deriv Hackathon.
+Developed by **Mokhtar Ouardi**, **Anas Aburaya**, and **Johnston Yap** for the Deriv Hackathon.
 
 - **Mokhtar Ouardi**: [GitHub](https://github.com/MokhtarOuardi) | [Email](mailto:m.ouardi@graduate.utm.my)
 - **Anas Aburaya**: [GitHub](https://github.com/Shadowpasha) | [Email](mailto:ameranas1923@gmail.com)
