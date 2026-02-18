@@ -102,6 +102,7 @@ Developed by **Mokhtar Ouardi** and **Anas Aburaya** for the Deriv Hackathon.
 
 - **Mokhtar Ouardi**: [GitHub](https://github.com/MokhtarOuardi) | [Email](mailto:m.ouardi@graduate.utm.my)
 - **Anas Aburaya**: [GitHub](https://github.com/Shadowpasha) | [Email](mailto:ameranas1923@gmail.com)
+- **Johnston Yap**: [GitHub](https://github.com/JohnstonYap)
 
 ---
 © 2026 QBBot Team. All rights reserved.
